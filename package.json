@@ -1,7 +1,7 @@
 {
   "name": "terminal-dogma",
   "author": "Andreas Varotsis",
-  "version": "1.0.23",
+  "version": "1.0.24",
   "description": "Evangelion/NERV-inspired Pebble Time 2 watchface: MAGI-style HUD with honest health, battery, phone-link and weather states (Pebble weather plugin source with Open-Meteo fallback), configurable modules, accent colour, Celsius/Fahrenheit weather, a configurable SYNC rail, optional MAGI/system-boot transitions (Off/Subtle/Full), and a shake-to-show heart-rate graph with reversible timed transitions by default, with an optional forecast.",
   "keywords": ["pebble-app", "watchface", "nerv"],
   "repository": {
@@ -18,6 +18,11 @@
     "capabilities": ["configurable", "location"],
     "usesPermissions": [
       {
+        "name": "Health",
+        "reason": "To show your steps and heart rate",
+        "required": true
+      },
+      {
         "name": "Location",
         "reason": "To show the weather where you are",
         "required": true
@@ -28,6 +33,12 @@
           "domains": ["api.open-meteo.com"]
         },
         "reason": "To fetch weather from Open-Meteo when no Pebble weather source is available",
+        "required": false
+      },
+      {
+        "name": "ReadHermes",
+        "plugin": "3a584c37-ff16-4ab8-b825-3d9c53c341ce",
+        "reason": "Only if you turn on Hermes in settings: to show Hermes' status, latest reply and pending approvals",
         "required": false
       }
     ],
@@ -57,7 +68,17 @@
       "TZ2_OFFSET",
       "SUNRISE",
       "SUNSET",
-      "TZ2_OFFSET_CITY"
+      "TZ2_OFFSET_CITY",
+      "HERMES",
+      "HERMES_TIME",
+      "HERMES_STATE",
+      "HERMES_STATUS",
+      "HERMES_UNREAD",
+      "HERMES_REPLY",
+      "HERMES_APPROVALS",
+      "HERMES_CMD",
+      "HERMES_CHAT",
+      "HERMES_ASKED"
     ],
     "resources": {
       "media": [

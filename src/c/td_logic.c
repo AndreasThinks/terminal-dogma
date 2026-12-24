@@ -7,11 +7,11 @@
 
 static const int s_defaults[TD_SETTING_COUNT] = {
   TD_CLOCK_SYSTEM, TD_LAYOUT_STEPS_WEATHER, TD_ACCENT_RED, TD_TEMP_C, TD_SYNC_FRESHNESS,
-  TD_MOTION_FULL, TD_SHAKE_HEART, TD_FX_SYNC_GRAPH, TD_VIBE_OFF, 0,
+  TD_MOTION_FULL, TD_SHAKE_HEART, TD_FX_SYNC_GRAPH, TD_VIBE_OFF, 0, TD_HERMES_OFF,
 };
 static const int s_max[TD_SETTING_COUNT] = {
   TD_CLOCK_12H, TD_LAYOUT_STEPS_BATTERY, TD_ACCENT_CYAN, TD_TEMP_F, TD_SYNC_PACE,
-  TD_MOTION_FULL, TD_SHAKE_STEPS, TD_FX_EMERGENCY_HEX, TD_VIBE_ON, TD_TZ2_CITY_COUNT - 1,
+  TD_MOTION_FULL, TD_SHAKE_HERMES, TD_FX_EMERGENCY_HEX, TD_VIBE_ON, TD_TZ2_CITY_COUNT - 1, TD_HERMES_ON,
 };
 
 int td_setting_default(int id) {
@@ -262,6 +262,90 @@ int64_t td_sun_next(int64_t sunrise, int64_t sunset, int64_t now, bool *is_sunse
   bool pick_set = set_ok && (!rise_ok || sunset < sunrise);
   if (is_sunset) *is_sunset = pick_set;
   return pick_set ? sunset : sunrise;
+}
+
+/* ---------- Hermes ---------- */
+
+bool td_hermes_fresh(const TdHermes *h, int64_t now) {
+  if (!h || h->received <= 0) return false;
+  int64_t age = now - h->received;
+  return age >= -TD_WEATHER_SKEW_S && age < TD_HERMES_STALE_S;
+}
+
+bool td_hermes_approval_live(const TdHermes *h, int64_t now) {
+  if (!td_hermes_fresh(h, now) || h->approvals <= 0 || !h->approval[0]) return false;
+  int64_t asked = h->approval_at > 0 ? h->approval_at : h->received;
+  int64_t age = now - asked;
+  return age >= -TD_WEATHER_SKEW_S && age < TD_HERMES_APPROVAL_TTL_S;
+}
+
+TdHermesTag td_hermes_tag(const TdHermes *h, int64_t now, char *buf, size_t n) {
+  if (n) buf[0] = '\0';
+  if (!td_hermes_fresh(h, now)) return TD_HTAG_NONE;
+  /* someone waiting on you outranks unread replies, which outrank work in progress */
+  if (h->state == TD_HSTATE_WAITING || td_hermes_approval_live(h, now)) {
+    snprintf(buf, n, "WAITING");
+    return TD_HTAG_WAITING;
+  }
+  if (h->unread > 0) {
+    snprintf(buf, n, "%d UNREAD", h->unread > 99 ? 99 : h->unread);
+    return TD_HTAG_UNREAD;
+  }
+  if (h->state == TD_HSTATE_WORKING) {
+    snprintf(buf, n, "MAGI ...");
+    return TD_HTAG_WORKING;
+  }
+  return TD_HTAG_NONE;
+}
+
+bool td_hermes_ticker(const TdHermes *h, int64_t now, char *buf, size_t n, int max_chars) {
+  static const char prefix[] = "HERMES // ";
+  if (n) buf[0] = '\0';
+  if (!td_hermes_fresh(h, now) || h->unread <= 0 || !h->reply[0]) return false;
+  int plen = (int)sizeof(prefix) - 1;
+  if (max_chars <= plen || (size_t)plen + 2 > n) return false;
+  memcpy(buf, prefix, (size_t)plen);
+  int len = plen;
+  bool space = false;
+  for (const char *c = h->reply; *c && len < max_chars && (size_t)len < n - 1; c++) {
+    unsigned char ch = (unsigned char)*c;
+    if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+      space = len > plen;
+      continue;
+    }
+    if (ch >= 0x80) continue; /* the HUD font is ASCII only; drop the bytes of other characters */
+    if (space) {
+      buf[len++] = ' ';
+      space = false;
+      if (len >= max_chars || (size_t)len >= n - 1) break;
+    }
+    buf[len++] = (ch >= 'a' && ch <= 'z') ? (char)(ch - 'a' + 'A') : (char)ch;
+  }
+  while (len > plen && buf[len - 1] == ' ') len--;
+  buf[len] = '\0';
+  return len > plen;
+}
+
+void td_format_age(char *buf, size_t n, int64_t age_s) {
+  if (age_s < 60) snprintf(buf, n, "NOW");
+  else if (age_s < 3600) snprintf(buf, n, "%dM AGO", (int)(age_s / 60));
+  else snprintf(buf, n, "%dH AGO", (int)(age_s / 3600));
+}
+
+void td_copy_utf8(char *dst, size_t n, const char *src) {
+  if (!n) return;
+  size_t len = 0;
+  if (src) {
+    while (src[len] && len < n - 1) len++;
+    /* back off to a character boundary if the cut landed inside a multi-byte sequence */
+    if (src[len] && len > 0) {
+      size_t i = len;
+      while (i > 0 && ((unsigned char)src[i] & 0xC0) == 0x80) i--;
+      len = i;
+    }
+    memcpy(dst, src, len);
+  }
+  dst[len] = '\0';
 }
 
 /* ---------- Tiny HUD font ---------- */
@@ -630,7 +714,7 @@ TdPeekEvent td_peek_tap(TdPeek *p, const TdPeekEnv *env, int64_t now_ms) {
     if (since >= 0 && since < TD_PEEK_DEBOUNCE_MS) return TD_PEEK_NOOP;
     p->cut_by_tap = false;
   }
-  if (env->shake < TD_SHAKE_WEATHER || env->shake > TD_SHAKE_STEPS) return TD_PEEK_NOOP;
+  if (env->shake < TD_SHAKE_WEATHER || env->shake > TD_SHAKE_HERMES) return TD_PEEK_NOOP;
   p->screen = env->shake;
   p->fx = env->fx == TD_FX_EMERGENCY_HEX ? TD_FX_EMERGENCY_HEX : TD_FX_SYNC_GRAPH;
   p->t_ms = 0;

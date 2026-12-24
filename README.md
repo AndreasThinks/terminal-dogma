@@ -53,11 +53,12 @@ The face is built as a dense MAGI-style HUD: large readable time, NERV logo bloc
   - **Aesthetic diagnostic:** fixed at 85% for pure HUD flavour.
   - **Steps vs typical day:** fills with today's steps against the watch's own average for a whole weekday or weekend day. A yellow caret and pad mark where you usually are by this time. It stays empty without Health averages.
 - Transitions: **Off**, **Subtle** or **Full**, set in the settings page. Full is the default. Details are below.
-- Shake to show: shake your wrist to open the heart-rate graph by default, or choose the hourly forecast or today's steps in settings. The default transition is Sync Graph. Details are below.
+- Shake to show: shake your wrist to open the heart-rate graph by default, or choose the hourly forecast, today's steps or Hermes in settings. The default transition is Sync Graph. Details are below.
+- Optional **Hermes agent** status (off by default). Details are below.
 
 ## Shake to show
 
-The default is **Heart rate, last 3 hours** with the **Sync Graph** transition. In settings, choose **Off**, **Weather, next 6 hours**, **Heart rate, last 3 hours**, or **Steps, today**. **Shake transition** picks **Sync Graph** or **Emergency Hex**. Upgrading from 1.0.19 moves its old Off default to Heart rate; an explicit Weather choice remains unchanged.
+The default is **Heart rate, last 3 hours** with the **Sync Graph** transition. In settings, choose **Off**, **Weather, next 6 hours**, **Heart rate, last 3 hours**, **Steps, today**, or **Hermes status**. **Shake transition** picks **Sync Graph** or **Emergency Hex**. Upgrading from 1.0.19 moves its old Off default to Heart rate; an explicit Weather choice remains unchanged.
 
 - **Weather.** The current temperature, the condition for this hour, the first hour with at least a 50% chance of rain (or `DRY 6H`), and six hourly bars with temperature and rain chance. Hours already past are dropped, so an older forecast shows fewer bars. The forecast follows the same freshness rules as the weather reading: `STALE` after an hour, and `NO FORECAST` once it expires at six hours. Beside `PRECIP` it shows the next sunrise or sunset. The phone works these out from your location, looked up at most once a day (no extra network request), and they are hidden during polar day or night.
 - **Steps.** Today's steps, your typical count by now and how far ahead or behind you are, one bar per hour since midnight, walked distance (miles with Fahrenheit, otherwise kilometres) and active minutes. Without Health data it says `NO STEP DATA`.
@@ -148,6 +149,19 @@ Notes:
 - Screenshot filenames must start with the platform name, e.g. `emery_screenshot.png`.
 - `pebble publish --description` does not update the public description for an existing app. It is effectively new-app metadata. Use the dashboard for existing app description edits.
 
+## Hermes (optional)
+
+For people who run the [Hermes agent](https://hermes-agent.nousresearch.com/) with the **Hermes for Index** Pebble plugin ([hermes-wristbound](https://github.com/AndreasThinks/hermes-wristbound/tree/main/pebble-plugin)). Everyone else can ignore it: it is **Off** by default, and while it is off the face subscribes to nothing, sends nothing and draws exactly as before.
+
+Turn on **Hermes agent** in settings. The phone then reads the plugin's `hermes/watch` and `hermes/approvals` sources and sends the watch a short summary:
+
+- **Corner tag:** an inverted yellow `WAITING` plate while Hermes waits on you (an approval or a question), an amber `2 UNREAD` plate for unread replies, or cyan `MAGI ...` while it works. Link loss and the MAGI check still take precedence.
+- **Time line:** while a reply is unread, `HERMES // ` and the start of the reply replace `LOCAL TIME // ...` (the second zone included) until you read it in Hermes. Reading it on the watch does not mark it read.
+- **Approval plate:** a pending approval replaces the NERV logo with the command, its chat and when it expires (Hermes gives up after 5 minutes). Answer it in Pebble's Dashboard or Index: a watchface gets no button presses, so the face only shows it.
+- **Hermes status** shake screen: the MAGI triad for state, unread replies and approvals, the latest reply (up to 100 characters), and the oldest pending approval. Without data it says why: plugin missing, permission not yet given, sign-in needed, or no recent read.
+
+Limits: plugins cannot push, so everything is as fresh as the plugin's last refresh (every 1-2 minutes); a read older than 10 minutes is hidden. The summary is kept in RAM only and arrives again whenever the face starts. The face declares the plugin's `ReadHermes` permission as optional, so it is asked for only when the setting is first used, and it never asks for `AnswerApprovals` or `InvokeAction`.
+
 ## License
 
 There is no `LICENSE` file. Public repository visibility does not itself grant an open-source license; ask before reusing or redistributing the code or included artwork.
@@ -157,6 +171,6 @@ There is no `LICENSE` file. Public repository visibility does not itself grant a
 - Keep `MINUTE_UNIT` for the tick timer unless seconds are explicitly required.
 - Use Pebble system fonts for small labels. 1×1 hand-drawn pixel text disappears in QEMU.
 - Never show plausible fake data. Missing or stale values render as `--`, `STALE` or grey.
-- Settings live on the watch (persist keys 1001, 1003-1009). The hourly forecast is persisted at 1014. The phone sends only values the user actually saved. If phone storage is empty, it asks the watch (`REQUEST_SETTINGS`) instead of pushing defaults.
+- Settings live on the watch (persist keys 1001, 1003-1009, 1015-1016, and 1021 for Hermes). The hourly forecast is persisted at 1014. The phone sends only values the user actually saved. If phone storage is empty, it asks the watch (`REQUEST_SETTINGS`) instead of pushing defaults.
 - Message keys are append-only. The keys used up to 1.0.16 keep their order, so they keep their numeric ids.
 - The UUID `44201a31-161f-4e94-ad74-24429abe073e` must not change. It is the existing Store listing.

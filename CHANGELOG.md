@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.24
+
+- **Hermes agent** status, optional and off by default, for people using the Hermes for Index Pebble plugin. While off nothing is subscribed, sent or drawn (the face renders identically).
+  - Corner tag: `WAITING`, `N UNREAD` or `MAGI ...` (working).
+  - An unread reply runs along the time line as `HERMES // ...`.
+  - A pending approval replaces the NERV logo until it is answered elsewhere or expires.
+  - New **Hermes status** shake screen.
+  - Reads older than 10 minutes are hidden; approvals hide after Hermes' 5-minute timeout.
+- `package.json` declares the plugin's `ReadHermes` permission (optional, asked only on first use) and `Health` (required: current SDKs refuse to build a manifest-v2 app that uses Health without it).
+- Settings schema 6, persist key 1021, ten new message keys appended.
+
 ## 1.0.23
 
 - **Steps vs typical day** SYNC rail source: today's steps against the watch's own average for a weekday or weekend day, with a yellow marker where you usually are by now.
