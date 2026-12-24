@@ -54,6 +54,16 @@ The PBW filename uses the checkout directory name. To test Shake to show, enable
 
 The emulator may have no Pebble Health history. In that case the heart-rate screen should say `NO HEART RATE DATA`; it must not invent readings. Emulator checks do not replace testing on a physical Pebble Time 2.
 
+## 1.0.24 release verification
+
+- PR #7 independently reviewed at `e053988a4c39110b8e0d4c87538575420b78ddd9`; no release-blocking findings. Squash merge `f2355df019fa6c50211ccaab1e2ed7653eb1b633` has identical source contents.
+- `tests/run.sh`: 799 C checks and 213 JavaScript checks passed. `git diff --check` passed. No GitHub Actions checks were configured/reported for this PR.
+- Clean SDK 4.44 build with pebble-tool 5.5.1 succeeded. Existing forecast tuple zero-length-array and linker RWX warnings remain. PBW retains UUID `44201a31-161f-4e94-ad74-24429abe073e`, Emery target and embedded version `1.0.24`.
+- Tested PBW SHA-256: `8d6eca0ee82593d0e9541856283293125c9c478282d5f808440acbca487301d5`.
+- Private pristine-flash Emery QEMU installed the candidate. Actual framebuffer captures checked the unchanged default face, unread ticker, pending-approval plate, Hermes shake dashboard, timed return, Hermes switched off, and missing-plugin state. Hermes values were injected using AppMessage fixtures, not received from a live phone plugin. No invented fixture values were used in Store screenshots; existing Store screenshots were preserved.
+- Authenticated Store readback confirmed 1.0.24 published and listed for Emery. Anonymous API confirmed the version and new Hermes setup/limitations description; the public PBW matched the tested candidate byte-for-byte (134,753 bytes). The downloaded bytes were reinstalled in private Emery QEMU.
+- No physical-watch or live phone/plugin acceptance was performed. Optional-permission prompting, plugin envelope interoperability on a phone, refresh cadence, Bluetooth, Health readings and battery cost remain real-device acceptance items. Emulator fixtures verify watch-side display behavior only.
+
 ## 1.0.21 release verification
 
 - `bash tests/run.sh`: 342 C checks and 104 JavaScript checks passed.
