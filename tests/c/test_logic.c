@@ -67,7 +67,7 @@ TEST(settings_schema3_keeps_shake_choice_and_writes_nothing) {
   CHECK(s.v[TD_SET_SHAKE] == TD_SHAKE_HEART);
   CHECK(s.v[TD_SET_SHAKE_FX] == TD_FX_EMERGENCY_HEX);
   CHECK(write == 0);
-  stored[TD_SET_SHAKE] = TD_SHAKE_STEPS + 1;
+  stored[TD_SET_SHAKE] = TD_SHAKE_HERMES + 1;
   stored[TD_SET_SHAKE_FX] = 2;
   write = td_settings_load(&s, stored, 0xFF, 3);
   CHECK(s.v[TD_SET_SHAKE] == TD_SHAKE_HEART); /* invalid and old default fall back to HR */
@@ -901,6 +901,115 @@ TEST(peek_opens_steps_screen) {
   CHECK(p.screen == TD_SHAKE_STEPS);
 }
 
+/* ---------- Hermes (optional) ---------- */
+
+static TdHermes hermes_read(int state, int unread, const char *reply) {
+  TdHermes h;
+  memset(&h, 0, sizeof(h));
+  h.received = T0;
+  h.state = state;
+  h.unread = unread;
+  snprintf(h.reply, sizeof(h.reply), "%s", reply);
+  return h;
+}
+
+TEST(settings_schema5_adds_hermes_off) {
+  TdSettings s;
+  int stored[TD_SETTING_COUNT] = {0, 0, 0, 0, 0, TD_MOTION_FULL, TD_SHAKE_STEPS, TD_FX_SYNC_GRAPH, TD_VIBE_ON, 8};
+  uint32_t write = td_settings_load(&s, stored, 0x3FF, 5);
+  CHECK(s.v[TD_SET_HERMES] == TD_HERMES_OFF);
+  CHECK(s.v[TD_SET_SHAKE] == TD_SHAKE_STEPS && s.v[TD_SET_TZ2] == 8);
+  CHECK(write == 0);
+  TdSettings d;
+  td_settings_defaults(&d);
+  CHECK(d.v[TD_SET_HERMES] == TD_HERMES_OFF);
+  CHECK(td_setting_clamp(TD_SET_HERMES, 2) == TD_HERMES_OFF);
+  CHECK(td_setting_clamp(TD_SET_SHAKE, TD_SHAKE_HERMES) == TD_SHAKE_HERMES);
+}
+
+TEST(hermes_reads_go_stale_and_approvals_expire) {
+  TdHermes h = hermes_read(TD_HSTATE_IDLE, 0, "");
+  CHECK(td_hermes_fresh(&h, T0 + TD_HERMES_STALE_S - 1));
+  CHECK(!td_hermes_fresh(&h, T0 + TD_HERMES_STALE_S));
+  CHECK(td_hermes_fresh(&h, T0 - 60)); /* small clock skew */
+  TdHermes none;
+  memset(&none, 0, sizeof(none));
+  CHECK(!td_hermes_fresh(&none, T0));
+
+  h.approvals = 1;
+  snprintf(h.approval, sizeof(h.approval), "rm -rf build");
+  h.approval_at = T0 - 4 * MIN;
+  CHECK(td_hermes_approval_live(&h, T0));
+  CHECK(!td_hermes_approval_live(&h, T0 + MIN)); /* asked 5 min ago: Hermes has given up */
+  h.approval_at = 0; /* no asked time: as old as the read */
+  CHECK(td_hermes_approval_live(&h, T0 + 4 * MIN));
+  CHECK(!td_hermes_approval_live(&h, T0 + 5 * MIN));
+  h.approval[0] = '\0';
+  CHECK(!td_hermes_approval_live(&h, T0));
+}
+
+TEST(hermes_tag_priority) {
+  char buf[16];
+  TdHermes h = hermes_read(TD_HSTATE_IDLE, 0, "");
+  CHECK(td_hermes_tag(&h, T0, buf, sizeof(buf)) == TD_HTAG_NONE);
+  h.state = TD_HSTATE_WORKING;
+  CHECK(td_hermes_tag(&h, T0, buf, sizeof(buf)) == TD_HTAG_WORKING);
+  h.unread = 2;
+  CHECK(td_hermes_tag(&h, T0, buf, sizeof(buf)) == TD_HTAG_UNREAD);
+  CHECK_STR(buf, "2 UNREAD");
+  h.unread = 400;
+  td_hermes_tag(&h, T0, buf, sizeof(buf));
+  CHECK_STR(buf, "99 UNREAD");
+  h.state = TD_HSTATE_WAITING;
+  CHECK(td_hermes_tag(&h, T0, buf, sizeof(buf)) == TD_HTAG_WAITING);
+  CHECK_STR(buf, "WAITING");
+  /* stale: back to the plain MAGI tag */
+  CHECK(td_hermes_tag(&h, T0 + TD_HERMES_STALE_S, buf, sizeof(buf)) == TD_HTAG_NONE);
+  CHECK_STR(buf, "");
+}
+
+TEST(hermes_ticker_only_for_unread_and_fits_the_line) {
+  char buf[40];
+  TdHermes h = hermes_read(TD_HSTATE_IDLE, 0, "Done. Oat milk and coffee are on the list.");
+  CHECK(!td_hermes_ticker(&h, T0, buf, sizeof(buf), 35)); /* read already */
+  h.unread = 1;
+  CHECK(td_hermes_ticker(&h, T0, buf, sizeof(buf), 35));
+  CHECK_STR(buf, "HERMES // DONE. OAT MILK AND COFFEE");
+  CHECK((int)strlen(buf) <= 35);
+  snprintf(h.reply, sizeof(h.reply), "  caf\xc3\xa9\n\n  ok  ");
+  td_hermes_ticker(&h, T0, buf, sizeof(buf), 35);
+  CHECK_STR(buf, "HERMES // CAF OK"); /* whitespace collapsed, non-ASCII dropped */
+  snprintf(h.reply, sizeof(h.reply), "\xf0\x9f\x91\x8d");
+  CHECK(!td_hermes_ticker(&h, T0, buf, sizeof(buf), 35)); /* nothing drawable */
+  CHECK(!td_hermes_ticker(&h, T0 + TD_HERMES_STALE_S, buf, sizeof(buf), 35));
+}
+
+TEST(hermes_text_helpers) {
+  char buf[8];
+  td_copy_utf8(buf, sizeof(buf), "abcdef\xc3\xa9z"); /* 7 bytes fit: the 2-byte e-acute would be cut */
+  CHECK_STR(buf, "abcdef");
+  td_copy_utf8(buf, sizeof(buf), "ab");
+  CHECK_STR(buf, "ab");
+  td_copy_utf8(buf, sizeof(buf), NULL);
+  CHECK_STR(buf, "");
+  char age[12];
+  td_format_age(age, sizeof(age), 30);
+  CHECK_STR(age, "NOW");
+  td_format_age(age, sizeof(age), 4 * MIN + 10);
+  CHECK_STR(age, "4M AGO");
+  td_format_age(age, sizeof(age), 2 * HOUR);
+  CHECK_STR(age, "2H AGO");
+  td_format_age(age, sizeof(age), -5);
+  CHECK_STR(age, "NOW");
+}
+
+TEST(peek_opens_hermes_screen) {
+  TdPeek p = {0};
+  TdPeekEnv e = peek_env(TD_SHAKE_HERMES, TD_FX_EMERGENCY_HEX, TD_MOTION_FULL, 80);
+  CHECK(td_peek_tap(&p, &e, 0) == TD_PEEK_OPEN_FX);
+  CHECK(p.screen == TD_SHAKE_HERMES);
+}
+
 static bool all_glyphs(const char *s) {
   for (; *s; s++) if (!td_glyph_known(*s)) return false;
   return true;
@@ -912,6 +1021,12 @@ TEST(tiny_font_covers_every_hud_string) {
     "BIO", "L-01", "L-07", "0", "20", "40", "60", "80", "100", "PRECIP", "SUNSET 12:59PM", "SUNRISE 07:41",
     "QUIET", "PATTERN ANALYSIS", "SUBJECT", "EMERGENCY", "WARNING", "LOCAL TIME // ACTIVE", "AM", "PM",
     "BALTHASAR-2", "CASPER-3", "MELCHIOR-1", "LINK", "DATA", "PWR", "DATE", "STEPS", "BATT", "WEATHER", "STALE",
+    /* Hermes */
+    "HERMES // ", "APPROVAL", "EXPIRES 5M", "+2 MORE", "ANSWER IN DASHBOARD", "ANSWER IN DASHBOARD OR INDEX",
+    "LATEST REPLY", "PENDING APPROVAL", "STATE", "UNREAD", "WAIT", "WORK", "IDLE", "--", "4M AGO", "NOW",
+    "TURN ON HERMES IN SETTINGS", "INSTALL HERMES FOR INDEX", "ALLOW IN THE PEBBLE APP", "SIGN IN TO THE PLUGIN",
+    "HERMES DID NOT ANSWER", "WAITING FOR THE PHONE", "NO RECENT READ FROM THE PHONE",
+    "NEEDS THE HERMES FOR INDEX PLUGIN",
   };
   for (unsigned i = 0; i < sizeof(fixed) / sizeof(fixed[0]); i++) {
     if (!all_glyphs(fixed[i])) printf("  missing glyph in \"%s\"\n", fixed[i]);
@@ -980,6 +1095,12 @@ int main(void) {
   RUN(link_alert_relaunch_in_same_outage_stays_silent);
   RUN(second_zone_apply_clears_stale_offset);
   RUN(peek_opens_steps_screen);
+  RUN(settings_schema5_adds_hermes_off);
+  RUN(hermes_reads_go_stale_and_approvals_expire);
+  RUN(hermes_tag_priority);
+  RUN(hermes_ticker_only_for_unread_and_fits_the_line);
+  RUN(hermes_text_helpers);
+  RUN(peek_opens_hermes_screen);
   RUN(tiny_font_covers_every_hud_string);
   printf("C logic: %d checks, %d failures\n", s_checks, s_failures);
   return s_failures ? 1 : 0;

@@ -432,7 +432,7 @@ test('forecast stops at missing or out-of-order hours and never invents data', f
 
 test('shake settings are stored, clamped and on the config page', function() {
   eq(phoneLib.sanitizeSettings({SHAKE_SCREEN: 2, SHAKE_FX: 1}), {SHAKE_SCREEN: 2, SHAKE_FX: 1}, 'kept');
-  eq(phoneLib.sanitizeSettings({SHAKE_SCREEN: 4, SHAKE_FX: 7}), {SHAKE_SCREEN: 2, SHAKE_FX: 0}, 'out of range');
+  eq(phoneLib.sanitizeSettings({SHAKE_SCREEN: 5, SHAKE_FX: 7}), {SHAKE_SCREEN: 2, SHAKE_FX: 0}, 'out of range');
   eq(phoneLib.sanitizeSettings({SHAKE_SCREEN: 3}), {SHAKE_SCREEN: 3}, 'steps screen');
   var html = phoneLib.buildConfigHtml({SHAKE_SCREEN: 1, SHAKE_FX: 1});
   check(html.indexOf('id="SHAKE_SCREEN"') > 0 && html.indexOf('id="SHAKE_FX"') > 0, 'selects present');
@@ -716,6 +716,172 @@ test('without the plugin API the Open-Meteo path is unchanged', function() {
   p.requestWeather('watch');
   eq(env.geoCalls, 1, 'GPS used');
   eq(env.xhrs.length, 1, 'HTTP used');
+});
+
+/* ---------- Hermes (optional) ---------- */
+
+function hermesWatchEnvelope(state, unread, reply) {
+  return {validUntilMs: 1760000120000, instances: [{instanceId: 'hermes', properties: {
+    name: {shortText: {text: 'Hermes'}},
+    state: {shortText: {text: state}, longText: {text: state === 'Waiting' ? 'Waiting on you' : state}},
+    unread: {numericValue: {value: unread, min: 0}, shortText: {text: String(unread)}},
+    reply: {longText: {text: reply}}
+  }}]};
+}
+function hermesApprovalsEnvelope(n) {
+  var list = [];
+  for (var i = 0; i < n; i++) list.push({instanceId: 'a' + i, properties: {
+    name: {shortText: {text: 'Repo cleanup'}}, command: {longText: {text: 'rm -rf build'}},
+    asked: {timestamp: {value: 1759999880 + i}}
+  }});
+  return {validUntilMs: 1760000060000, instances: list};
+}
+function hermesSubs(env) {
+  return env.subs.filter(function(r) { return r.category === 'hermes'; });
+}
+/* Acks everything in flight (the phone sends one message at a time), then lists Hermes sends. */
+function hermesSent(env) {
+  for (var open = env.open(); open.length; open = env.open()) open.forEach(function(r) { r.ok(); });
+  return env.sent.filter(function(r) { return r.msg.HERMES_TIME !== undefined; });
+}
+
+test('Hermes is off by default: nothing subscribed, sent or asked for', function() {
+  var env = withPlugin(makeEnv());
+  env.storage.setItem(phoneLib.SETTINGS_KEY, JSON.stringify({ACCENT_COLOR: 1}));
+  var p = phoneLib.createPhone(env);
+  p.onReady();
+  eq(hermesSubs(env).length, 0, 'no Hermes subscription');
+  check(!p.hermesOn(), 'off');
+  env.sent.forEach(function(r) { r.ok(); });
+  env.advance(60 * 60 * 1000);
+  eq(hermesSent(env).length, 0, 'no Hermes message to the watch');
+  var html = decodeURIComponent(p.configUrl());
+  check(html.indexOf('<select id="HERMES"><option value="0" selected>Off') >= 0, 'config page shows Off');
+});
+
+test('turning Hermes on subscribes to the plugin and sends a summary', function() {
+  var env = withPlugin(makeEnv());
+  var p = phoneLib.createPhone(env);
+  p.onWebviewClosed(encodeURIComponent(JSON.stringify({HERMES: 1})));
+  var subs = hermesSubs(env);
+  eq(subs.map(function(r) { return r.item; }), ['watch', 'approvals'], 'both sources');
+  check(subs.every(function(r) { return r.plugin === phoneLib.HERMES_PLUGIN; }), 'pinned to Hermes for Index');
+  subs[0].onData(hermesWatchEnvelope('Working', 2, 'Done.\n\nOat milk  and coffee are on the list'));
+  var h = hermesSent(env);
+  eq(h.length, 1, 'summary sent');
+  eq(h[0].msg.HERMES_STATE, 2, 'working');
+  eq(h[0].msg.HERMES_UNREAD, 2, 'unread');
+  eq(h[0].msg.HERMES_REPLY, 'Done. Oat milk and coffee are on the list', 'reply cleaned');
+  eq(h[0].msg.HERMES_APPROVALS, 0, 'no approvals yet');
+  eq(h[0].msg.HERMES_STATUS, 0, 'ok');
+  eq(h[0].msg.HERMES_TIME, Math.floor(env.now() / 1000), 'stamped');
+});
+
+test('a pending approval is sent with its command, chat and asked time', function() {
+  var env = withPlugin(makeEnv());
+  var p = phoneLib.createPhone(env);
+  p.onWebviewClosed(encodeURIComponent(JSON.stringify({HERMES: 1})));
+  var subs = hermesSubs(env);
+  subs[1].onData(hermesApprovalsEnvelope(2));
+  eq(hermesSent(env).length, 0, 'approvals alone wait for the status read');
+  subs[0].onData(hermesWatchEnvelope('Waiting', 0, ''));
+  var m = hermesSent(env)[0].msg;
+  eq([m.HERMES_STATE, m.HERMES_APPROVALS, m.HERMES_CMD, m.HERMES_CHAT, m.HERMES_ASKED],
+     [3, 2, 'rm -rf build', 'Repo cleanup', 1759999880], 'oldest approval');
+});
+
+test('unchanged Hermes summaries are not resent until the keep-fresh interval', function() {
+  var env = withPlugin(makeEnv());
+  var p = phoneLib.createPhone(env);
+  p.onWebviewClosed(encodeURIComponent(JSON.stringify({HERMES: 1})));
+  env.sent.forEach(function(r) { r.ok(); });
+  var w = hermesSubs(env)[0];
+  w.onData(hermesWatchEnvelope('Idle', 0, 'hi'));
+  hermesSent(env)[0].ok();
+  env.advance(2 * 60 * 1000);
+  w.onData(hermesWatchEnvelope('Idle', 0, 'hi'));
+  eq(hermesSent(env).length, 1, 'same data two minutes later: not resent');
+  env.advance(T.HERMES_RESEND_S * 1000);
+  w.onData(hermesWatchEnvelope('Idle', 0, 'hi'));
+  eq(hermesSent(env).length, 2, 'resent to keep the watch copy fresh');
+  hermesSent(env)[1].ok();
+  w.onData(hermesWatchEnvelope('Idle', 1, 'new'));
+  eq(hermesSent(env).length, 3, 'a change is sent at once');
+});
+
+test('plugin errors are reported to the watch and retried later', function() {
+  var env = withPlugin(makeEnv());
+  var p = phoneLib.createPhone(env);
+  p.onWebviewClosed(encodeURIComponent(JSON.stringify({HERMES: 1})));
+  hermesSubs(env)[0].onError({code: 'PERMISSION_DENIED'});
+  var m = hermesSent(env)[0].msg;
+  eq(m.HERMES_STATUS, 2, 'permission status');
+  check(m.HERMES_REPLY === undefined, 'no data with an error');
+  eq(hermesSubs(env).length, 2, 'not resubscribed straight away');
+  env.advance(T.HERMES_RETRY_MS);
+  eq(hermesSubs(env).length, 4, 'retried after the interval');
+});
+
+test('an older Hermes without approvals still shows the rest', function() {
+  var env = withPlugin(makeEnv());
+  var p = phoneLib.createPhone(env);
+  p.onWebviewClosed(encodeURIComponent(JSON.stringify({HERMES: 1})));
+  var subs = hermesSubs(env);
+  subs[0].onData(hermesWatchEnvelope('Idle', 1, 'ok'));
+  subs[1].onError({code: 'PLUGIN_UNAVAILABLE'});
+  var last = hermesSent(env).pop().msg;
+  eq(last.HERMES_STATUS, 0, 'still ok');
+  eq(last.HERMES_UNREAD, 1, 'unread kept');
+});
+
+test('without plugin support in the Pebble app, turning Hermes on reports it', function() {
+  var env = makeEnv();
+  var p = phoneLib.createPhone(env);
+  p.onWebviewClosed(encodeURIComponent(JSON.stringify({HERMES: 1})));
+  eq(hermesSent(env)[0].msg.HERMES_STATUS, 1, 'no plugin');
+});
+
+test('turning Hermes off unsubscribes and ignores late data', function() {
+  var env = withPlugin(makeEnv());
+  var gone = 0;
+  env.subscribeToSource = function(req) { env.subs.push(req); return {unsubscribe: function() { gone++; }}; };
+  var p = phoneLib.createPhone(env);
+  p.onWebviewClosed(encodeURIComponent(JSON.stringify({HERMES: 1})));
+  var subs = hermesSubs(env);
+  p.onWebviewClosed(encodeURIComponent(JSON.stringify({HERMES: 0})));
+  eq(gone, 2, 'both unsubscribed');
+  check(!p.hermesOn(), 'off');
+  subs[0].onData(hermesWatchEnvelope('Working', 1, 'late'));
+  eq(hermesSent(env).length, 0, 'late data not sent');
+  var settings = env.sent.filter(function(r) { return r.msg.HERMES === 0; });
+  eq(settings.length, 1, 'the watch is told the setting, and clears its copy');
+});
+
+test('a saved Hermes setting resumes on launch, and the watch can turn it on', function() {
+  var env = withPlugin(makeEnv());
+  env.storage.setItem(phoneLib.SETTINGS_KEY, JSON.stringify({HERMES: 1}));
+  var p = phoneLib.createPhone(env);
+  p.onReady();
+  eq(hermesSubs(env).length, 2, 'subscribed on launch');
+  var env2 = withPlugin(makeEnv());
+  var p2 = phoneLib.createPhone(env2);
+  p2.onReady();
+  p2.onAppMessage({HERMES: 1, ACCENT_COLOR: 0});
+  eq(hermesSubs(env2).length, 2, 'subscribed from the watch setting');
+});
+
+test('Hermes text is cut to the watch buffers on character boundaries', function() {
+  eq(phoneLib.cleanText('a\u00e9b', 2), 'a', 'two-byte character not split');
+  eq(phoneLib.cleanText('ab\ud83d\udc4dc', 5), 'ab', 'emoji not split');
+  eq(phoneLib.cleanText('ab\ud83d\udc4dc', 6), 'ab\ud83d\udc4d', 'emoji kept whole');
+  eq(phoneLib.cleanText({text: ' x\ty '}, 10), 'x y', 'whitespace');
+  var long = new Array(300).join('z');
+  eq(phoneLib.parseHermesWatch(hermesWatchEnvelope('Idle', 0, long)).reply.length, 100, 'reply at most 100 bytes');
+  eq(phoneLib.parseHermesWatch({instances: []}), {state: 0, reply: ''}, 'empty envelope');
+  eq(phoneLib.parseHermesApprovals({instances: []}).count, 0, 'no approvals');
+  var ms = hermesApprovalsEnvelope(1);
+  ms.instances[0].properties.asked.timestamp.value = 1759999880123;
+  eq(phoneLib.parseHermesApprovals(ms).asked, 1759999880, 'milliseconds tolerated');
 });
 
 console.log('JS phone: ' + checks + ' checks, ' + failures + ' failures');

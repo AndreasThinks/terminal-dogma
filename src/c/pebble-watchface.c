@@ -16,7 +16,7 @@
 #define PERSIST_SUNSET 1019
 #define PERSIST_LINK_LOST 1020 /* start of the outage whose disconnect alert was decided; cleared on reconnect */
 static const uint32_t s_setting_keys[TD_SETTING_COUNT] = {1001, 1003, 1004, 1005, 1006, 1007, 1008, 1009,
-                                                          1015, 1016};
+                                                          1015, 1016, 1021};
 
 extern uint32_t MESSAGE_KEY_CLOCK_FORMAT;
 extern uint32_t MESSAGE_KEY_BOTTOM_LAYOUT;
@@ -40,12 +40,23 @@ extern uint32_t MESSAGE_KEY_TZ2_OFFSET;
 extern uint32_t MESSAGE_KEY_TZ2_OFFSET_CITY;
 extern uint32_t MESSAGE_KEY_SUNRISE;
 extern uint32_t MESSAGE_KEY_SUNSET;
+extern uint32_t MESSAGE_KEY_HERMES;
+extern uint32_t MESSAGE_KEY_HERMES_TIME;
+extern uint32_t MESSAGE_KEY_HERMES_STATE;
+extern uint32_t MESSAGE_KEY_HERMES_STATUS;
+extern uint32_t MESSAGE_KEY_HERMES_UNREAD;
+extern uint32_t MESSAGE_KEY_HERMES_REPLY;
+extern uint32_t MESSAGE_KEY_HERMES_APPROVALS;
+extern uint32_t MESSAGE_KEY_HERMES_CMD;
+extern uint32_t MESSAGE_KEY_HERMES_CHAT;
+extern uint32_t MESSAGE_KEY_HERMES_ASKED;
 
 /* Settings message keys, in TdSettingId order. */
 #define SETTING_MESSAGE_KEYS { \
   MESSAGE_KEY_CLOCK_FORMAT, MESSAGE_KEY_BOTTOM_LAYOUT, MESSAGE_KEY_ACCENT_COLOR, \
   MESSAGE_KEY_TEMP_UNIT, MESSAGE_KEY_SYNC_SOURCE, MESSAGE_KEY_ANIMATION, \
   MESSAGE_KEY_SHAKE_SCREEN, MESSAGE_KEY_SHAKE_FX, MESSAGE_KEY_LINK_VIBE, MESSAGE_KEY_TZ2, \
+  MESSAGE_KEY_HERMES, \
 }
 
 static Window *s_main_window;
@@ -117,6 +128,9 @@ static TdPace s_pace;
 static bool s_tz2_have;
 static int s_tz2_offset; /* minutes east of UTC, from the phone */
 static int64_t s_sunrise, s_sunset;
+/* Optional Hermes summary from the phone. RAM only: the phone resends it on every launch. */
+static TdHermes s_hermes;
+static bool hermes_on(void) { return s_settings.v[TD_SET_HERMES] == TD_HERMES_ON; }
 
 static GColor color_red(void) { return GColorFromHEX(0xFF2424); }
 static GColor color_amber(void) { return GColorFromHEX(0xFFAA00); }
@@ -598,10 +612,45 @@ static void draw_magi_unit(GContext *ctx, const MagiUnit *u, const TdMagiTimelin
   draw_tiny_centered(ctx, u->topic, GRect(u->x, u->y + u->h - 11, u->w, 7), 1, pass ? GColorBlack : color_grey());
 }
 
+/* A row of slanted hazard stripes, as on the Emergency Hex transition. */
+static void draw_hazard_row(GContext *ctx, int x, int y, int count, GColor color) {
+  for (int i = 0; i < count; i++) {
+    GPoint p[] = {GPoint(0, 0), GPoint(5, 0), GPoint(1, 6), GPoint(-4, 6)};
+    fill_polygon_at(ctx, GPoint(x + i * 8, y), p, 4, color);
+  }
+}
+
+/* A pending Hermes approval takes the place of the NERV logo until it is answered or expires.
+ * It is answered elsewhere (Pebble's Dashboard or Index): a watchface gets no buttons. */
+static void draw_approval_plate(GContext *ctx) {
+  time_t now = time(NULL);
+  GColor warn = color_yellow();
+  graphics_context_set_fill_color(ctx, warn);
+  graphics_fill_rect(ctx, GRect(6, 18, 100, 14), 0, GCornerNone);
+  draw_tiny_centered(ctx, "APPROVAL", GRect(6, 18, 100, 14), 2, GColorBlack);
+  draw_hazard_row(ctx, 10, 34, 12, warn);
+  char chat[TD_HERMES_CHAT_LEN];
+  td_copy_utf8(chat, sizeof(chat), s_hermes.approval_chat[0] ? s_hermes.approval_chat : "HERMES");
+  draw_text_box(ctx, chat, GRect(7, 41, 98, 14), s_font_chip_small, color_grey(), GTextAlignmentLeft);
+  draw_text_box(ctx, s_hermes.approval, GRect(6, 54, 100, 36), s_font_chip, GColorWhite, GTextAlignmentLeft);
+  int64_t asked = s_hermes.approval_at > 0 ? s_hermes.approval_at : s_hermes.received;
+  int left = (int)((asked + TD_HERMES_APPROVAL_TTL_S - now + 59) / 60);
+  char buf[20];
+  snprintf(buf, sizeof(buf), "EXPIRES %dM", left < 1 ? 1 : left);
+  draw_tiny_text(ctx, buf, 8, 92, 1, warn);
+  if (s_hermes.approvals > 1) {
+    snprintf(buf, sizeof(buf), "+%d MORE", s_hermes.approvals - 1);
+    draw_tiny_text(ctx, buf, 104 - tiny_text_width(buf, 1), 92, 1, color_grey());
+  }
+  draw_hazard_row(ctx, 10, 100, 12, warn);
+  draw_tiny_text(ctx, "ANSWER IN DASHBOARD", 8, 109, 1, color_cyan());
+}
+
 static void draw_logo_area(GContext *ctx) {
   const TdMagiTimeline *tl = td_magi_timeline(s_anim.kind);
   if (!tl) {
-    draw_logo(ctx, 1);
+    if (hermes_on() && td_hermes_approval_live(&s_hermes, time(NULL))) draw_approval_plate(ctx);
+    else draw_logo(ctx, 1);
     return;
   }
   int t = s_anim.t_ms;
@@ -647,6 +696,26 @@ static bool magi_verdict_showing(void) {
 
 /* ---------- Corner tags ---------- */
 
+/* Hermes in the MAGI corner: an inverted plate while it waits on you or has unread replies,
+ * cyan text while it works. Not during the boot sequence, which types the MAGI tag in. */
+static bool draw_hermes_tag(GContext *ctx) {
+  if (!hermes_on() || booting()) return false;
+  char buf[16];
+  TdHermesTag tag = td_hermes_tag(&s_hermes, time(NULL), buf, sizeof(buf));
+  if (tag == TD_HTAG_NONE) return false;
+  GRect box = GRect(4, 1, 92, 12);
+  if (tag == TD_HTAG_WORKING) {
+    draw_text_box(ctx, buf, box, s_font_chip_small, color_cyan(), GTextAlignmentLeft);
+    return true;
+  }
+  GSize sz = graphics_text_layout_get_content_size(buf, s_font_chip_small, box, GTextOverflowModeTrailingEllipsis,
+                                                   GTextAlignmentLeft);
+  graphics_context_set_fill_color(ctx, tag == TD_HTAG_WAITING ? color_yellow() : color_amber());
+  graphics_fill_rect(ctx, GRect(2, 2, sz.w + 5, 13), 2, GCornersAll);
+  draw_text_box(ctx, buf, box, s_font_chip_small, GColorBlack, GTextAlignmentLeft);
+  return true;
+}
+
 static void draw_status_tag(GContext *ctx) {
   char buf[12];
   if (magi_verdict_showing()) {
@@ -664,7 +733,7 @@ static void draw_status_tag(GContext *ctx) {
   } else if (!s_link.connected) {
     draw_text_box(ctx, typed("LINK LOST", buf, sizeof(buf), B_TAG_MAGI_MS, B_TAG_STEP),
                   GRect(4, 1, 80, 12), s_font_chip_small, color_yellow(), GTextAlignmentLeft);
-  } else {
+  } else if (!draw_hermes_tag(ctx)) {
     draw_text_box(ctx, typed("MAGI", buf, sizeof(buf), B_TAG_MAGI_MS, B_TAG_STEP),
                   GRect(4, 1, 80, 12), s_font_chip_small, accent_color(), GTextAlignmentLeft);
   }
@@ -739,10 +808,18 @@ static void draw_face(GContext *ctx, GRect bounds) {
   if (tz[0]) snprintf(label, sizeof(label), "%s%s%s%s", prefix, s_meridiem, s_meridiem[0] ? " " : "", tz);
   else snprintf(label, sizeof(label), "%s%s", prefix, s_meridiem[0] ? s_meridiem : "ACTIVE");
   char label_buf[40];
-  const char *shown_label = typed(label, label_buf, sizeof(label_buf), 0, B_LABEL_STEP);
-  draw_tiny_text(ctx, shown_label, 9, label_y, 1, color_grey());
-  if ((s_meridiem[0] || tz[0]) && shown_label == label) {
-    draw_tiny_text(ctx, label + strlen(prefix), 9 + tiny_text_width(prefix, 1) + 1, label_y, 1, GColorWhite);
+  /* An unread Hermes reply takes over the line (second zone included) until it is read. */
+  char ticker[40];
+  if (hermes_on() && !booting() && td_hermes_ticker(&s_hermes, time(NULL), ticker, sizeof(ticker), 35)) {
+    static const char hprefix[] = "HERMES // ";
+    draw_tiny_text(ctx, hprefix, 9, label_y, 1, color_grey());
+    draw_tiny_text(ctx, ticker + strlen(hprefix), 9 + tiny_text_width(hprefix, 1) + 1, label_y, 1, color_amber());
+  } else {
+    const char *shown_label = typed(label, label_buf, sizeof(label_buf), 0, B_LABEL_STEP);
+    draw_tiny_text(ctx, shown_label, 9, label_y, 1, color_grey());
+    if ((s_meridiem[0] || tz[0]) && shown_label == label) {
+      draw_tiny_text(ctx, label + strlen(prefix), 9 + tiny_text_width(prefix, 1) + 1, label_y, 1, GColorWhite);
+    }
   }
   draw_text_box(ctx, s_time_text, GRect(0, s_is_obstructed ? 124 : 127, 150, 52),
                 s_font_time, GColorWhite, GTextAlignmentCenter);
@@ -1057,10 +1134,103 @@ static void draw_steps_screen(GContext *ctx, int parts) {
   draw_text_box(ctx, buf, GRect(100, 205, 92, 16), s_font_chip_small, color_grey(), GTextAlignmentRight);
 }
 
+/* One MAGI unit on the Hermes screen: lit (filled) when it has something to report. */
+static void draw_hermes_unit(GContext *ctx, int x, int clip, const char *name, const char *value, const char *topic,
+                             bool lit, GColor fill) {
+  const int y = 24, w = 60, h = 40, c = 7;
+  int x0 = x, y0 = y, x1 = x + w - 1, y1 = y + h - 1;
+  GPoint pts[6];
+  int n = 0;
+  pts[n++] = GPoint(x0, y0);
+  pts[n++] = GPoint(x1, y0);
+  if (clip & CLIP_BR) { pts[n++] = GPoint(x1, y1 - c); pts[n++] = GPoint(x1 - c, y1); } else pts[n++] = GPoint(x1, y1);
+  if (clip & CLIP_BL) { pts[n++] = GPoint(x0 + c, y1); pts[n++] = GPoint(x0, y1 - c); } else pts[n++] = GPoint(x0, y1);
+  GColor ink = lit ? GColorBlack : accent_color();
+  if (lit) fill_polygon_at(ctx, GPoint(0, 0), pts, n, fill);
+  graphics_context_set_stroke_color(ctx, lit ? fill : accent_color());
+  graphics_context_set_stroke_width(ctx, 1);
+  for (int i = 0; i < n; i++) graphics_draw_line(ctx, pts[i], pts[(i + 1) % n]);
+  draw_tiny_centered(ctx, name, GRect(x, y + 5, w, 7), 1, ink);
+  draw_tiny_centered(ctx, value, GRect(x + 4, y + h / 2 - 6, w - 8, 12), 2, ink);
+  draw_tiny_centered(ctx, topic, GRect(x, y + h - 11, w, 7), 1, lit ? GColorBlack : color_grey());
+}
+
+static const char *hermes_status_text(int status) {
+  switch (status) {
+    case TD_HSTATUS_NO_PLUGIN: return "INSTALL HERMES FOR INDEX";
+    case TD_HSTATUS_PERMISSION: return "ALLOW IN THE PEBBLE APP";
+    case TD_HSTATUS_SIGN_IN: return "SIGN IN TO THE PLUGIN";
+    case TD_HSTATUS_ERROR: return "HERMES DID NOT ANSWER";
+    default: return "WAITING FOR THE PHONE";
+  }
+}
+
+static void draw_hermes_screen(GContext *ctx, int parts) {
+  time_t now = time(NULL);
+  bool fresh = hermes_on() && td_hermes_fresh(&s_hermes, now);
+  char buf[32];
+  if (!hermes_on()) snprintf(buf, sizeof(buf), "OFF");
+  else if (s_hermes.received > 0) {
+    char age[12];
+    td_format_age(age, sizeof(age), now - s_hermes.received);
+    snprintf(buf, sizeof(buf), "%s %s", fresh ? "SYNC" : "STALE", age);
+  } else snprintf(buf, sizeof(buf), "NO DATA");
+  draw_peek_header(ctx, "HERMES", buf, fresh ? GColorWhite : color_grey());
+  if (parts < 2) return;
+
+  if (!fresh) {
+    const char *why = !hermes_on() ? "TURN ON HERMES IN SETTINGS"
+                      : s_hermes.status != TD_HSTATUS_OK ? hermes_status_text(s_hermes.status)
+                      : s_hermes.received > 0 ? "NO RECENT READ FROM THE PHONE" : hermes_status_text(TD_HSTATUS_OK);
+    draw_tiny_centered(ctx, why, GRect(0, 100, 200, 10), 1, color_grey());
+    if (parts >= 3 && hermes_on()) {
+      draw_tiny_centered(ctx, "NEEDS THE HERMES FOR INDEX PLUGIN", GRect(0, 120, 200, 10), 1, GColorDarkGray);
+    }
+    return;
+  }
+
+  bool waiting = s_hermes.state == TD_HSTATE_WAITING;
+  bool approval = td_hermes_approval_live(&s_hermes, now);
+  const char *state = waiting ? "WAIT" : s_hermes.state == TD_HSTATE_WORKING ? "WORK"
+                      : s_hermes.state == TD_HSTATE_IDLE ? "IDLE" : "--";
+  draw_hermes_unit(ctx, 4, CLIP_BR, "BALTHASAR-2", state, "STATE", waiting || s_hermes.state == TD_HSTATE_WORKING,
+                   waiting ? color_yellow() : color_cyan());
+  char unread[12];
+  if (s_hermes.unread >= 0) snprintf(unread, sizeof(unread), "%d", s_hermes.unread > 99 ? 99 : s_hermes.unread);
+  else snprintf(unread, sizeof(unread), "--");
+  draw_hermes_unit(ctx, 70, CLIP_BL | CLIP_BR, "CASPER-3", unread, "UNREAD", s_hermes.unread > 0, color_amber());
+  char count[12];
+  snprintf(count, sizeof(count), "%d", approval ? (s_hermes.approvals > 99 ? 99 : s_hermes.approvals) : 0);
+  draw_hermes_unit(ctx, 136, CLIP_BL, "MELCHIOR-1", count, "APPROVAL", approval, color_yellow());
+  if (parts < 3) return;
+
+  graphics_context_set_stroke_color(ctx, accent_color());
+  graphics_draw_line(ctx, GPoint(0, 70), GPoint(199, 70));
+  draw_tiny_text(ctx, "LATEST REPLY", 6, 76, 1, accent_color());
+  draw_text_box(ctx, s_hermes.reply[0] ? s_hermes.reply : "--", GRect(6, 84, 190, approval ? 54 : 110),
+                s_font_chip_small, s_hermes.reply[0] ? GColorWhite : color_grey(), GTextAlignmentLeft);
+  if (!approval) return;
+
+  graphics_context_set_stroke_color(ctx, color_grey());
+  graphics_draw_line(ctx, GPoint(0, 142), GPoint(199, 142));
+  draw_tiny_text(ctx, "PENDING APPROVAL", 6, 148, 1, color_yellow());
+  if (s_hermes.approval_at > 0) {
+    td_format_age(buf, sizeof(buf), now - s_hermes.approval_at);
+    draw_tiny_text(ctx, buf, 194 - tiny_text_width(buf, 1), 148, 1, color_grey());
+  }
+  draw_text_box(ctx, s_hermes.approval, GRect(6, 156, 190, 20), s_font_chip, GColorWhite, GTextAlignmentLeft);
+  draw_text_box(ctx, s_hermes.approval_chat, GRect(6, 176, 190, 16), s_font_chip_small, color_grey(),
+                GTextAlignmentLeft);
+  graphics_context_set_fill_color(ctx, color_yellow());
+  graphics_fill_rect(ctx, GRect(4, 200, 192, 22), 2, GCornersAll);
+  draw_tiny_centered(ctx, "ANSWER IN DASHBOARD OR INDEX", GRect(4, 200, 192, 22), 1, GColorBlack);
+}
+
 static void draw_peek_screen(GContext *ctx, int parts) {
   fill_black(ctx, GRect(0, 0, 200, 228));
   if (s_peek.screen == TD_SHAKE_HEART) draw_heart_screen(ctx, parts);
   else if (s_peek.screen == TD_SHAKE_STEPS) draw_steps_screen(ctx, parts);
+  else if (s_peek.screen == TD_SHAKE_HERMES) draw_hermes_screen(ctx, parts);
   else draw_weather_screen(ctx, parts);
 }
 
@@ -1076,6 +1246,7 @@ static int peek_trace(GPoint *pts) {
     }
     return n;
   }
+  if (s_peek.screen == TD_SHAKE_HERMES) return 0; /* no graph: the waves collapse to the centre */
   if (s_peek.screen == TD_SHAKE_STEPS) {
     if (!s_steps.valid) return 0;
     int mx = step_max(), half = step_bar_w() / 2;
@@ -1207,6 +1378,7 @@ static void draw_fx_sync(GContext *ctx, GRect bounds, int t) {
     draw_tiny_text(ctx, "SUBJECT", 115, 41, 1, col);
     draw_text_box(ctx, s_peek.screen == TD_SHAKE_HEART   ? "HEART"
                   : s_peek.screen == TD_SHAKE_STEPS ? "STEPS"
+                  : s_peek.screen == TD_SHAKE_HERMES ? "HERMES"
                                                     : "WEATHER", GRect(144, 35, 48, 16), s_font_chip,
                   col, GTextAlignmentLeft);
   }
@@ -1756,6 +1928,45 @@ static void receive_forecast(DictionaryIterator *iterator, int64_t ts) {
   persist_write_data(PERSIST_FORECAST, &s_fc, sizeof(s_fc));
 }
 
+static int tuple_int_or(Tuple *t, int fallback) {
+  return (t && (t->type == TUPLE_INT || t->type == TUPLE_UINT)) ? (int)tuple_int(t) : fallback;
+}
+
+static void tuple_text(Tuple *t, char *dst, size_t n) {
+  dst[0] = '\0';
+  if (!t || t->type != TUPLE_CSTRING || t->length == 0) return;
+  char tmp[TD_HERMES_REPLY_LEN];
+  size_t len = t->length < sizeof(tmp) ? t->length : sizeof(tmp) - 1;
+  memcpy(tmp, t->value->cstring, len);
+  tmp[len] = '\0';
+  td_copy_utf8(dst, n, tmp);
+}
+
+/* A Hermes summary always arrives whole, stamped with HERMES_TIME. Ignored while the setting
+ * is off, so a late message cannot bring the indicators back. */
+static void receive_hermes(DictionaryIterator *iterator) {
+  Tuple *when = dict_find(iterator, MESSAGE_KEY_HERMES_TIME);
+  if (!when || !hermes_on()) return;
+  TdHermes h;
+  memset(&h, 0, sizeof(h));
+  int64_t now = time(NULL);
+  int64_t ts = tuple_int_or(when, 0);
+  /* a phone clock ahead of the watch cannot make a read look newer than now */
+  h.received = (ts > 0 && ts <= now + TD_WEATHER_SKEW_S) ? (ts > now ? now : ts) : 0;
+  h.status = tuple_int_or(dict_find(iterator, MESSAGE_KEY_HERMES_STATUS), TD_HSTATUS_OK);
+  h.state = tuple_int_or(dict_find(iterator, MESSAGE_KEY_HERMES_STATE), TD_HSTATE_UNKNOWN);
+  if (h.state < TD_HSTATE_UNKNOWN || h.state > TD_HSTATE_WAITING) h.state = TD_HSTATE_UNKNOWN;
+  h.unread = tuple_int_or(dict_find(iterator, MESSAGE_KEY_HERMES_UNREAD), -1);
+  h.approvals = tuple_int_or(dict_find(iterator, MESSAGE_KEY_HERMES_APPROVALS), 0);
+  h.approval_at = tuple_int_or(dict_find(iterator, MESSAGE_KEY_HERMES_ASKED), 0);
+  tuple_text(dict_find(iterator, MESSAGE_KEY_HERMES_REPLY), h.reply, sizeof(h.reply));
+  tuple_text(dict_find(iterator, MESSAGE_KEY_HERMES_CMD), h.approval, sizeof(h.approval));
+  tuple_text(dict_find(iterator, MESSAGE_KEY_HERMES_CHAT), h.approval_chat, sizeof(h.approval_chat));
+  /* an error report without a read keeps nothing from before: the screen explains instead */
+  if (h.status != TD_HSTATUS_OK) h.received = 0;
+  s_hermes = h;
+}
+
 /* ---------- Handlers ---------- */
 
 static void link_alert_arm(void);
@@ -1777,6 +1988,9 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
   peek_sync_subscription();
   /* turned on mid-outage: arm for the outage in progress; turned off: disarm */
   if (changed & (1u << TD_SET_LINK_VIBE)) link_alert_arm();
+  /* turned off: forget everything, so nothing Hermes is drawn again */
+  if (changed & (1u << TD_SET_HERMES)) memset(&s_hermes, 0, sizeof(s_hermes));
+  receive_hermes(iterator);
 
   Tuple *temp = dict_find(iterator, MESSAGE_KEY_TEMPERATURE);
   if (temp && (temp->type == TUPLE_INT || temp->type == TUPLE_UINT)) {

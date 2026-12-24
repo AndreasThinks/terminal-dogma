@@ -16,6 +16,15 @@ var PLUGIN_CODES = {
   light_snow: 71, heavy_snow: 75, rain_and_snow: 66
 };
 
+/* Optional Hermes status, from the Hermes for Index plugin (AndreasThinks/hermes-wristbound).
+ * Nothing is subscribed, sent or asked for unless HERMES is on. */
+var HERMES_PLUGIN = '3a584c37-ff16-4ab8-b825-3d9c53c341ce';
+var HERMES_STATE = {idle: 1, working: 2, waiting: 3};
+/* TdHermesStatus in src/c/td_logic.h */
+var HERMES_STATUS = {OK: 0, NO_PLUGIN: 1, PERMISSION: 2, SIGN_IN: 3, ERROR: 4};
+/* byte limits, NUL excluded, matching the watch buffers in td_logic.h */
+var HERMES_REPLY_BYTES = 100, HERMES_CMD_BYTES = 70, HERMES_CHAT_BYTES = 26;
+
 var SETTINGS = {
   CLOCK_FORMAT: {max: 2, def: 0},
   BOTTOM_LAYOUT: {max: 2, def: 0},
@@ -23,10 +32,11 @@ var SETTINGS = {
   TEMP_UNIT: {max: 1, def: 0},
   SYNC_SOURCE: {max: 4, def: 0}, /* 4: steps vs typical day */
   ANIMATION: {max: 2, def: 2}, /* 0 off, 1 subtle, 2 full */
-  SHAKE_SCREEN: {max: 3, def: 2}, /* 0 off, 1 weather forecast, 2 heart rate, 3 steps */
+  SHAKE_SCREEN: {max: 4, def: 2}, /* 0 off, 1 weather forecast, 2 heart rate, 3 steps, 4 Hermes */
   SHAKE_FX: {max: 1, def: 0}, /* 0 Sync Graph, 1 Emergency Hex */
   LINK_VIBE: {max: 1, def: 0}, /* buzz when the phone disconnects */
-  TZ2: {max: 17, def: 0} /* second time zone: index into TZ2_CITIES, 0 off */
+  TZ2: {max: 17, def: 0}, /* second time zone: index into TZ2_CITIES, 0 off */
+  HERMES: {max: 1, def: 0} /* Hermes status via the Hermes for Index plugin: 0 off, 1 on */
 };
 /* Second time zone choices. Same order and codes as s_tz2_labels in src/c/td_logic.c.
  * std is the standard (non-DST) UTC offset in minutes. It is reference data only and is never
@@ -66,7 +76,9 @@ var T = {
   PLUGIN_WAIT_MS: 8000,   /* wait this long for the plugin source before falling back */
   FETCH_GUARD_MS: 40000,  /* whole fetch abandoned after this, whatever the callbacks do */
   SEND_TIMEOUT_MS: 10000, /* an AppMessage with no ack/nack after this counts as failed */
-  RETRY_DELAYS_MS: [1000, 3000, 9000]
+  RETRY_DELAYS_MS: [1000, 3000, 9000],
+  HERMES_RETRY_MS: 10 * 60 * 1000, /* try the Hermes plugin again after an error */
+  HERMES_RESEND_S: 5 * 60          /* resend an unchanged Hermes summary so the watch keeps it fresh */
 };
 
 function clampSetting(name, value) {
@@ -168,6 +180,8 @@ function createPhone(env) {
    * send carrying TZ2, or reported its own TZ2. Until then no offset is sent, so an offset for
    * one city is never shown under another city's label. */
   var tz2Synced = false;
+  var hermes = {on: false, subs: [], watch: null, approvals: null, status: HERMES_STATUS.OK,
+                retry: null, lastKey: null, lastAt: 0};
 
   function nowS() { return Math.floor(env.now() / 1000); }
 
@@ -412,11 +426,118 @@ function createPhone(env) {
     return 'fetch';
   }
 
+  /* ---------- Hermes ---------- */
+
+  function hermesUnsubscribe() {
+    hermes.subs.forEach(function(sub) {
+      try {
+        if (sub && typeof sub.unsubscribe === 'function') sub.unsubscribe();
+        else if (sub && typeof sub.cancel === 'function') sub.cancel();
+      } catch (e) { /* already gone */ }
+    });
+    hermes.subs = [];
+  }
+
+  function hermesSend() {
+    if (!hermes.on) return;
+    var msg = {HERMES_STATUS: hermes.status};
+    if (hermes.status === HERMES_STATUS.OK) {
+      var w = hermes.watch || {}, a = hermes.approvals || {count: 0};
+      msg.HERMES_STATE = w.state || 0;
+      if (w.unread !== undefined) msg.HERMES_UNREAD = w.unread;
+      msg.HERMES_REPLY = w.reply || '';
+      msg.HERMES_APPROVALS = a.count;
+      msg.HERMES_CMD = a.command || '';
+      msg.HERMES_CHAT = a.chat || '';
+      msg.HERMES_ASKED = a.asked || 0;
+    }
+    var key = JSON.stringify(msg);
+    var now = nowS();
+    if (key === hermes.lastKey && now - hermes.lastAt >= 0 && now - hermes.lastAt < T.HERMES_RESEND_S) return;
+    msg.HERMES_TIME = now;
+    queue.enqueue('hermes', msg, function() {
+      hermes.lastKey = key;
+      hermes.lastAt = now;
+    });
+  }
+
+  function hermesFailed(item, err) {
+    var code = err && err.code;
+    env.log('hermes ' + item + ' ' + code);
+    if (!hermes.on) return;
+    /* an older Hermes cannot list approvals: the rest still works */
+    if (item === 'approvals' && code !== 'PERMISSION_DENIED') {
+      hermes.approvals = null;
+      return hermesSend();
+    }
+    hermes.status = code === 'PERMISSION_DENIED' ? HERMES_STATUS.PERMISSION
+      : code === 'AUTH_REQUIRED' ? HERMES_STATUS.SIGN_IN
+      : (code === 'PLUGIN_UNAVAILABLE' || code === 'NOT_FOUND' || code === 'NOT_INSTALLED') ? HERMES_STATUS.NO_PLUGIN
+      : HERMES_STATUS.ERROR;
+    hermes.watch = null;
+    hermes.approvals = null;
+    hermesUnsubscribe();
+    hermesSend();
+    /* a permission prompt may be answered, or the plugin installed, later */
+    if (!hermes.retry) {
+      hermes.retry = env.setTimeout(function() {
+        hermes.retry = null;
+        if (hermes.on) hermesSubscribe();
+      }, T.HERMES_RETRY_MS);
+    }
+  }
+
+  function hermesSubscribe() {
+    if (!hermes.on || hermes.subs.length) return;
+    if (!env.subscribeToSource) {
+      hermes.status = HERMES_STATUS.NO_PLUGIN; /* this Pebble app has no plugins */
+      return hermesSend();
+    }
+    try {
+      hermes.subs.push(env.subscribeToSource({
+        plugin: HERMES_PLUGIN, category: 'hermes', item: 'watch', properties: ['state', 'unread', 'reply'],
+        onData: function(data) {
+          if (!hermes.on) return;
+          hermes.status = HERMES_STATUS.OK;
+          hermes.watch = parseHermesWatch(data);
+          hermesSend();
+        },
+        onError: function(err) { hermesFailed('watch', err); }
+      }) || true);
+      hermes.subs.push(env.subscribeToSource({
+        plugin: HERMES_PLUGIN, category: 'hermes', item: 'approvals', properties: ['name', 'command', 'asked'],
+        onData: function(data) {
+          if (!hermes.on) return;
+          hermes.approvals = parseHermesApprovals(data);
+          if (hermes.watch) hermesSend(); /* sent with the status read, so state is never invented */
+        },
+        onError: function(err) { hermesFailed('approvals', err); }
+      }) || true);
+    } catch (e) {
+      hermesFailed('watch', {code: 'NOT_INSTALLED'});
+    }
+  }
+
+  /* Follows the HERMES setting: subscribes when it turns on, and drops everything when it
+   * turns off (the watch clears its own copy when it gets the setting). */
+  function syncHermes(on) {
+    if (on === hermes.on) return;
+    hermes.on = on;
+    hermesUnsubscribe();
+    if (hermes.retry) env.clearTimeout(hermes.retry);
+    hermes.retry = null;
+    hermes.watch = hermes.approvals = null;
+    hermes.status = HERMES_STATUS.OK;
+    hermes.lastKey = null;
+    if (on) hermesSubscribe();
+  }
+
   function onReady() {
     var saved = loadSaved();
     /* Without phone-side settings, ask the watch for its own instead of pushing defaults. */
     if (saved) sendSettings(saved);
     else queue.enqueue('request-settings', {REQUEST_SETTINGS: 1});
+    syncHermes(!!(saved && saved.HERMES));
     return requestWeather('ready');
   }
 
@@ -424,6 +545,7 @@ function createPhone(env) {
     if (!payload) return null;
     var fromWatch = sanitizeSettings(payload);
     if (Object.keys(fromWatch).length) saveSettings(fromWatch);
+    if (fromWatch.HERMES !== undefined) syncHermes(!!fromWatch.HERMES);
     if (fromWatch.TZ2 !== undefined) {
       /* the watch told us its city (after phone storage was lost, say): from here the offset is
        * safe to send. Send it on its own now, without any setting. */
@@ -449,6 +571,7 @@ function createPhone(env) {
     if (!Object.keys(settings).length) return null;
     saveSettings(settings);
     sendSettings(settings);
+    if (settings.HERMES !== undefined) syncHermes(!!settings.HERMES);
     return settings;
   }
 
@@ -463,7 +586,8 @@ function createPhone(env) {
     configUrl: configUrl,
     requestWeather: requestWeather,
     queue: queue,
-    isFetching: function() { return fetching; }
+    isFetching: function() { return fetching; },
+    hermesOn: function() { return hermes.on; }
   };
 }
 
@@ -614,6 +738,58 @@ function parsePluginWeather(data, nowSec) {
   return {temp: Math.round(toC(cur.value, cur.unit)), fc: fc};
 }
 
+/* Whitespace collapsed, control characters dropped, cut to a UTF-8 byte budget on a character
+ * boundary (surrogate pairs kept whole). */
+function cleanText(v, maxBytes) {
+  if (v && typeof v === 'object') v = v.text;
+  if (typeof v !== 'string') return '';
+  var s = v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  var out = '', bytes = 0;
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i), ch = s.charAt(i), n;
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) { ch = s.substr(i, 2); n = 4; }
+    else n = c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
+    if (bytes + n > maxBytes) break;
+    out += ch;
+    bytes += n;
+    if (ch.length === 2) i++;
+  }
+  return out;
+}
+
+function firstInstance(data) {
+  var inst = data && Array.isArray(data.instances) && data.instances[0];
+  return inst && inst.properties ? inst.properties : null;
+}
+
+/* hermes/watch -> {state, unread?, reply}. state is 0 when the plugin did not say. */
+function parseHermesWatch(data) {
+  var props = firstInstance(data) || {};
+  var out = {state: 0, reply: ''};
+  var st = props.state && (props.state.shortText || props.state.longText);
+  var word = cleanText(st, 40).toLowerCase().split(' ')[0];
+  if (HERMES_STATE[word]) out.state = HERMES_STATE[word];
+  var un = props.unread && props.unread.numericValue;
+  if (un && num(un.value) && un.value >= 0) out.unread = Math.min(999, Math.floor(un.value));
+  var rep = props.reply && (props.reply.longText || props.reply.shortText);
+  out.reply = cleanText(rep, HERMES_REPLY_BYTES);
+  return out;
+}
+
+/* hermes/approvals (oldest first) -> {count, command, chat, asked}: the oldest one is shown. */
+function parseHermesApprovals(data) {
+  var list = data && Array.isArray(data.instances) ? data.instances : [];
+  var out = {count: list.length, command: '', chat: '', asked: 0};
+  var props = list[0] && list[0].properties;
+  if (!props) return out;
+  out.command = cleanText(props.command && (props.command.longText || props.command.shortText), HERMES_CMD_BYTES);
+  out.chat = cleanText(props.name && (props.name.shortText || props.name.longText), HERMES_CHAT_BYTES);
+  var t = props.asked && props.asked.timestamp && props.asked.timestamp.value;
+  if (num(t) && t > 0) out.asked = Math.floor(t > 1e12 ? t / 1000 : t); /* seconds; tolerate ms */
+  if (!out.command) out.command = 'Hermes needs approval';
+  return out;
+}
+
 function option(value, label, selected) {
   return '<option value="' + value + '"' + (selected === value ? ' selected' : '') + '>' + label + '</option>';
 }
@@ -643,10 +819,11 @@ function buildConfigHtml(settings) {
     select('TEMP_UNIT', 'Temperature unit', settings, ['Celsius', 'Fahrenheit']) +
     select('SYNC_SOURCE', 'SYNC rail source', settings, ['Data freshness', 'Steps progress', 'Battery level', 'Aesthetic diagnostic', 'Steps vs typical day']) +
     select('ANIMATION', 'Animations', settings, ['Off', 'Subtle (MAGI check only)', 'Full (system boot + MAGI check)']) +
-    select('SHAKE_SCREEN', 'Shake to show', settings, ['Off', 'Weather, next 6 hours', 'Heart rate, last 3 hours', 'Steps, today']) +
+    select('SHAKE_SCREEN', 'Shake to show', settings, ['Off', 'Weather, next 6 hours', 'Heart rate, last 3 hours', 'Steps, today', 'Hermes status']) +
     select('SHAKE_FX', 'Shake transition', settings, ['Sync Graph', 'Emergency Hex']) +
     select('LINK_VIBE', 'Phone disconnect alert', settings, ['Off', 'Buzz and flash LINK LOST']) +
     select('TZ2', 'Second time zone', settings, TZ2_CITIES.map(function(c) { return c ? c.name + ' (' + c.code + ')' : 'Off'; })) +
+    select('HERMES', 'Hermes agent (optional)', settings, ['Off', 'On: needs the Hermes for Index plugin']) +
     '<button id="save">Save</button>' +
     '<div class="note">Weather comes from the Pebble app\'s weather source when it can supply the hourly forecast, ' +
     'otherwise from Open-Meteo using your phone location, refreshed about every 30 minutes. ' +
@@ -658,7 +835,11 @@ function buildConfigHtml(settings) {
     'With animations Off or a low battery it opens without the transition. ' +
     'Steps vs typical day compares today with the watch\'s own average for a weekday or weekend day; the yellow marker is where you usually are by now. ' +
     'The disconnect alert buzzes once per outage, if the phone has been away for 10 seconds, never during Quiet Time. ' +
-    'Sunrise and sunset are worked out on the phone from your location, checked at most once a day.</div>' +
+    'Sunrise and sunset are worked out on the phone from your location, checked at most once a day. ' +
+    'Hermes is for people who run the Hermes agent with the Hermes for Index plugin in the Pebble app; leave it Off otherwise. ' +
+    'When On, the corner tag shows unread replies, work in progress or WAITING, an unread reply runs along the time line, ' +
+    'and a pending approval replaces the NERV logo until it is answered (in Dashboard or Index) or expires. ' +
+    'It refreshes every minute or two, and the Pebble app may ask once to let the face read Hermes.</div>' +
     '</div><script>' +
     'document.getElementById("save").onclick=function(){var s={};' + JSON.stringify(SETTING_NAMES) +
     '.forEach(function(k){s[k]=parseInt(document.getElementById(k).value,10);});' +
@@ -673,6 +854,10 @@ module.exports = {
   clampSetting: clampSetting,
   parseForecast: parseForecast,
   parsePluginWeather: parsePluginWeather,
+  parseHermesWatch: parseHermesWatch,
+  parseHermesApprovals: parseHermesApprovals,
+  cleanText: cleanText,
+  HERMES_PLUGIN: HERMES_PLUGIN,
   tz2Offset: tz2Offset,
   tz2Value: tz2Value,
   TZ2_UNAVAILABLE: TZ2_UNAVAILABLE,

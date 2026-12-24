@@ -12,20 +12,22 @@ enum { TD_ACCENT_RED, TD_ACCENT_AMBER, TD_ACCENT_GREEN, TD_ACCENT_CYAN };
 enum { TD_TEMP_C, TD_TEMP_F };
 enum { TD_SYNC_FRESHNESS, TD_SYNC_STEPS, TD_SYNC_BATTERY, TD_SYNC_AESTHETIC, TD_SYNC_PACE };
 enum { TD_MOTION_OFF, TD_MOTION_SUBTLE, TD_MOTION_FULL };
-enum { TD_SHAKE_OFF, TD_SHAKE_WEATHER, TD_SHAKE_HEART, TD_SHAKE_STEPS };
+enum { TD_SHAKE_OFF, TD_SHAKE_WEATHER, TD_SHAKE_HEART, TD_SHAKE_STEPS, TD_SHAKE_HERMES };
 enum { TD_FX_SYNC_GRAPH, TD_FX_EMERGENCY_HEX };
 enum { TD_VIBE_OFF, TD_VIBE_ON };
+enum { TD_HERMES_OFF, TD_HERMES_ON };
 
 typedef enum {
   TD_SET_CLOCK, TD_SET_LAYOUT, TD_SET_ACCENT, TD_SET_TEMP_UNIT, TD_SET_SYNC, TD_SET_MOTION,
-  TD_SET_SHAKE, TD_SET_SHAKE_FX, TD_SET_LINK_VIBE, TD_SET_TZ2,
+  TD_SET_SHAKE, TD_SET_SHAKE_FX, TD_SET_LINK_VIBE, TD_SET_TZ2, TD_SET_HERMES,
   TD_SETTING_COUNT
 } TdSettingId;
 
 /* Schema 1: releases up to 1.0.16 (first five settings). Schema 2: adds TD_SET_MOTION.
  * Schema 3: adds TD_SET_SHAKE and TD_SET_SHAKE_FX. Schema 4: defaults shake to heart rate.
- * Schema 5: adds TD_SET_LINK_VIBE and TD_SET_TZ2, both off by default (nothing to migrate). */
-#define TD_SETTINGS_SCHEMA 5
+ * Schema 5: adds TD_SET_LINK_VIBE and TD_SET_TZ2, both off by default (nothing to migrate).
+ * Schema 6: adds TD_SET_HERMES, off by default (nothing to migrate). */
+#define TD_SETTINGS_SCHEMA 6
 
 typedef struct { int v[TD_SETTING_COUNT]; } TdSettings;
 
@@ -141,6 +143,48 @@ TdTz2Action td_tz2_apply(bool city_changed, bool has_offset, int offset_min);
 /* The next of the two events still in the future: returns its time and sets *is_sunset,
  * or returns 0 when both have passed or are unknown (0). */
 int64_t td_sun_next(int64_t sunrise, int64_t sunset, int64_t now, bool *is_sunset);
+
+/* ---------- Hermes (optional, via the Hermes for Index phone plugin) ----------
+ * The phone reads the plugin's hermes/watch and hermes/approvals sources and sends a summary.
+ * Nothing here is used unless TD_SET_HERMES is on. */
+#define TD_HERMES_STALE_S (10 * 60)       /* the plugin refreshes every 1-2 min; older reads hide */
+#define TD_HERMES_APPROVAL_TTL_S (5 * 60) /* Hermes' default approval timeout */
+#define TD_HERMES_REPLY_LEN 104           /* bytes, NUL included (the plugin sends <= 100 chars) */
+#define TD_HERMES_CMD_LEN 72
+#define TD_HERMES_CHAT_LEN 28
+
+typedef enum { TD_HSTATE_UNKNOWN, TD_HSTATE_IDLE, TD_HSTATE_WORKING, TD_HSTATE_WAITING } TdHermesState;
+/* Why there is no data, from the phone: 0 fine, else the plugin's error. */
+typedef enum { TD_HSTATUS_OK, TD_HSTATUS_NO_PLUGIN, TD_HSTATUS_PERMISSION, TD_HSTATUS_SIGN_IN,
+               TD_HSTATUS_ERROR } TdHermesStatus;
+
+typedef struct {
+  int64_t received;       /* phone time of the read; 0 = nothing received */
+  int state;              /* TdHermesState */
+  int status;             /* TdHermesStatus */
+  int unread;             /* -1 when the plugin did not say */
+  int64_t approval_at;    /* when the oldest pending approval was asked; 0 = unknown */
+  int approvals;          /* pending approvals */
+  char reply[TD_HERMES_REPLY_LEN];
+  char approval[TD_HERMES_CMD_LEN];
+  char approval_chat[TD_HERMES_CHAT_LEN];
+} TdHermes;
+
+/* A read is usable for TD_HERMES_STALE_S (a little clock skew into the future is tolerated). */
+bool td_hermes_fresh(const TdHermes *h, int64_t now);
+/* There is a pending approval that has not yet timed out. Without an asked time, the
+ * approval is assumed to be as old as the read. */
+bool td_hermes_approval_live(const TdHermes *h, int64_t now);
+/* What the corner tag should say: the label, or NULL for the normal MAGI tag. */
+typedef enum { TD_HTAG_NONE, TD_HTAG_WORKING, TD_HTAG_UNREAD, TD_HTAG_WAITING } TdHermesTag;
+TdHermesTag td_hermes_tag(const TdHermes *h, int64_t now, char *buf, size_t n);
+/* The status-line text for an unread reply: false when there is nothing to show. The reply
+ * is upper-cased, its whitespace collapsed, and cut to fit max_chars after the prefix. */
+bool td_hermes_ticker(const TdHermes *h, int64_t now, char *buf, size_t n, int max_chars);
+/* "NOW", "4M AGO", "2H AGO" for an age in seconds (negative ages read NOW). */
+void td_format_age(char *buf, size_t n, int64_t age_s);
+/* Copies at most n-1 bytes of src without cutting a UTF-8 sequence in half. */
+void td_copy_utf8(char *dst, size_t n, const char *src);
 
 /* ---------- Tiny HUD font ---------- */
 /* Row bits (3 wide, MSB left) of the 3x5 HUD font; lower case maps to upper case.
@@ -274,7 +318,7 @@ typedef enum {
 
 typedef struct {
   TdPeekPhase phase;
-  int screen;          /* TD_SHAKE_WEATHER, TD_SHAKE_HEART or TD_SHAKE_STEPS while open */
+  int screen;          /* TD_SHAKE_WEATHER .. TD_SHAKE_HERMES while open */
   int fx;              /* TD_FX_* while in TD_PEEK_IN or TD_PEEK_OUT */
   int t_ms;            /* transition clock; TD_PEEK_OUT draws the IN frame at duration - t_ms */
   int steps;
