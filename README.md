@@ -6,7 +6,7 @@ The face is built as a dense MAGI-style HUD: large readable time, NERV logo bloc
 
 - **Source:** [AndreasThinks/terminal-dogma](https://github.com/AndreasThinks/terminal-dogma)
 - **Pebble Store:** [Terminal Dogma](https://apps.repebble.com/83a45005b95f438590f63b26)
-- **Latest published version:** 1.0.24
+- **Latest published version:** 1.0.25
 
 ![Terminal Dogma Emery screenshot](emery_screenshot.png)
 

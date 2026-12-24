@@ -54,6 +54,16 @@ The PBW filename uses the checkout directory name. To test Shake to show, enable
 
 The emulator may have no Pebble Health history. In that case the heart-rate screen should say `NO HEART RATE DATA`; it must not invent readings. Emulator checks do not replace testing on a physical Pebble Time 2.
 
+## 1.0.25 release verification
+
+- Source review of Claude's PR #8 at `3ef7b5079506dc0f14880fa186e0d4021eb227c9` found no release-blocking defects. Reviewed the real drawing dispatch, setting clamps, Shuffle selection, reverse-return state and bounded timer lifecycle. Squash merge `a3ac685b01b5ca720421ff783fb19f1e9065ac17` has identical source contents.
+- `tests/run.sh`: 2,239 C checks and 215 JavaScript checks passed. `git diff --check` passed. Clean SDK 4.44 / pebble-tool 5.5.1 build succeeded; the existing forecast tuple-array and linker RWX warnings remain. No GitHub CI checks were reported.
+- Candidate/public PBW: 139,636 bytes, SHA-256 `950a4d4b7271965e05671f915c9861377319bb7806fd9e3eef9ef18853333633`. Embedded version `1.0.25`, Emery target and UUID `44201a31-161f-4e94-ad74-24429abe073e` verified.
+- Private pristine-flash Emery QEMU captured MAGI Vote, Entry Plug and Umbilical openings, held heart-rate screen, full timed reverse return and early second-shake reverse return. Actual 200x228 QEMU screendumps were captured at about 15 fps and normalized using the SDK's exact Emery backlight mapping; these are emulator frames, not host approximations. The emulator correctly showed no heart-rate data.
+- Runtime logs and frames verified Animations Off and Quick View cancel each new transition, and 20% battery opens each with a hard cut. Six Shuffle openings chose `1,2,1,2,1,3`, without adjacent repeats; host tests separately cover reaching all five transitions. Every sampled Shuffle return closed successfully.
+- Store authenticated and anonymous readback confirmed 1.0.25 published/listed for Emery, updated transition description with the Hermes explanation preserved, and unchanged Store screenshots. The public PBW matched the tested artifact byte-for-byte and was reinstalled in the emulator.
+- Real-watch frame cadence, battery impact and physical shake behavior remain untested. Hermes live phone/plugin acceptance remains as documented for 1.0.24. Transition votes, sync values and power countdowns are decorative, not actual agent approvals or measured reserves.
+
 ## 1.0.24 release verification
 
 - PR #7 independently reviewed at `e053988a4c39110b8e0d4c87538575420b78ddd9`; no release-blocking findings. Squash merge `f2355df019fa6c50211ccaab1e2ed7653eb1b633` has identical source contents.
