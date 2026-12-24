@@ -17,7 +17,7 @@ This builds `tests/c/test_logic.c` against `src/c/td_logic.c` with the host C co
 - Missing health data, battery states, clock formatting, and link-flap filtering.
 - MAGI votes and the launch/recovery transition state machine, including cooldown, cancellation, low battery, Quick View, and non-advancing clocks.
 - Shake-to-show settings and migrations, forecast validation and expiry, weather labels and conversion, and heart-rate statistics with gaps.
-- Shake-screen transitions: open, hold, reverse return, early return on another shake, reversing during the opening, debounce, and hard-cut behavior with animations off or low battery.
+- Shake-screen transitions: every transition's duration, Shuffle's pick (always valid, never the same twice in a row, kept for the return), open, hold, reverse return, early return on another shake, reversing during the opening, debounce, and hard-cut behavior with animations off or low battery.
 - Steps pace (rail fill, marker, ahead/behind text), second-zone formatting, next sunrise/sunset choice, the disconnect alert timing, and glyph coverage for every string drawn in the 3x5 HUD font.
 - Disconnect alert policy: arming at startup offline and when enabled mid-outage (10-second floor), once per outage, Quiet Time, and silent relaunch in the same outage (marker accepted, rejected when absent, in the future or older than 6 hours).
 - Second-zone offset handling: store, clear on unavailable or invalid, clear on city change, keep on weather-only messages.

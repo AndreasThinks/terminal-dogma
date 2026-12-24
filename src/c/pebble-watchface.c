@@ -1475,14 +1475,315 @@ static void draw_fx_hex(GContext *ctx, GRect bounds, int t) {
   }
 }
 
+/* ---------- Transition 3: MAGI Vote ----------
+ * The face scans out, BALTHASAR, CASPER and MELCHIOR deliberate and approve one by one,
+ * then the three panels slide apart off the screen to reveal it. */
+#define MV_SCAN_END 200
+#define MV_GROW_MS 200
+#define MV_GROW_STEP 66
+#define MV_GROW_TIME 200
+#define MV_REVEAL_MS 1300 /* the panels split apart from here to the end */
+
+typedef struct { const char *name; int x, y, w, h; int vote_ms; } VoteUnit;
+static const VoteUnit s_vote_units[3] = {
+  {"BALTHASAR-2", 50, 34, 100, 52, 660},
+  {"CASPER-3", 4, 104, 92, 70, 860},
+  {"MELCHIOR-1", 104, 104, 92, 70, 1060},
+};
+
+static void chamfer_points(GPoint *p, int x, int y, int w, int h, int c) {
+  p[0] = GPoint(x + c, y);
+  p[1] = GPoint(x + w - c, y);
+  p[2] = GPoint(x + w, y + c);
+  p[3] = GPoint(x + w, y + h - c);
+  p[4] = GPoint(x + w - c, y + h);
+  p[5] = GPoint(x + c, y + h);
+  p[6] = GPoint(x, y + h - c);
+  p[7] = GPoint(x, y + c);
+}
+
+static void stroke_points(GContext *ctx, const GPoint *p, int n, GColor color) {
+  graphics_context_set_stroke_color(ctx, color);
+  graphics_context_set_stroke_width(ctx, 1);
+  for (int i = 0; i < n; i++) graphics_draw_line(ctx, p[i], p[(i + 1) % n]);
+}
+
+static void draw_vote_unit(GContext *ctx, const VoteUnit *u, int dx, int dy, bool approved, bool flash, int bar) {
+  GPoint p[8];
+  chamfer_points(p, u->x + dx, u->y + dy, u->w, u->h, 10);
+  if (approved) fill_polygon_at(ctx, GPoint(0, 0), p, 8, flash ? GColorWhite : GColorOrange);
+  stroke_points(ctx, p, 8, approved ? GColorBlack : GColorOrange);
+  GColor ink = approved ? GColorBlack : GColorOrange;
+  int x = u->x + dx, y = u->y + dy, cy = y + u->h / 2;
+  draw_tiny_centered(ctx, u->name, GRect(x, y + 8, u->w, 7), 1, ink);
+  if (approved) {
+    draw_text_box(ctx, "APPROVE", GRect(x, cy - 13, u->w, 22), s_font_badge, ink, GTextAlignmentCenter);
+  } else if (bar >= 0) {
+    int bw = u->w - 20;
+    graphics_context_set_stroke_color(ctx, GColorOrange);
+    graphics_draw_rect(ctx, GRect(x + 10, cy - 3, bw, 7));
+    graphics_context_set_fill_color(ctx, GColorOrange);
+    if (bar > 0) graphics_fill_rect(ctx, GRect(x + 10, cy - 3, (bw * bar) / 256, 7), 0, GCornerNone);
+  }
+  draw_tiny_centered(ctx, approved ? "VOTE CAST" : "VOTING", GRect(x, y + u->h - 12, u->w, 7), 1, ink);
+}
+
+static void draw_fx_magi_vote(GContext *ctx, GRect bounds, int t) {
+  if (t < MV_SCAN_END) {
+    /* the face scans out: one row in four goes black, then two, then three */
+    draw_face(ctx, bounds);
+    int dark = 1 + (t * 3) / MV_SCAN_END;
+    graphics_context_set_stroke_color(ctx, GColorBlack);
+    graphics_context_set_stroke_width(ctx, 1);
+    for (int y = 0; y < 228; y++) {
+      if (y % 4 < dark) graphics_draw_line(ctx, GPoint(0, y), GPoint(199, y));
+    }
+    return;
+  }
+  if (t >= MV_REVEAL_MS) {
+    draw_peek_screen(ctx, 99);
+    int off = (140 * smoothstep256(MV_REVEAL_MS, TD_FX_MAGI_MS, t)) / 256;
+    draw_vote_unit(ctx, &s_vote_units[0], 0, -off, true, false, -1);
+    draw_vote_unit(ctx, &s_vote_units[1], -off, (off * 2) / 5, true, false, -1);
+    draw_vote_unit(ctx, &s_vote_units[2], off, (off * 2) / 5, true, false, -1);
+    return;
+  }
+
+  fill_black(ctx, bounds);
+  draw_text_box(ctx, "MAGI SYSTEM", GRect(6, -1, 120, 18), s_font_chip, GColorOrange, GTextAlignmentLeft);
+  draw_tiny_text(ctx, "DELIBERATION", 194 - tiny_text_width("DELIBERATION", 1), 7, 1, GColorOrange);
+  graphics_context_set_stroke_color(ctx, GColorOrange);
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_line(ctx, GPoint(0, 22), GPoint(199, 22));
+  graphics_draw_line(ctx, GPoint(100, 87), GPoint(100, 103));
+  graphics_draw_line(ctx, GPoint(97, 139), GPoint(103, 139));
+
+  int done = 0;
+  for (int i = 0; i < 3; i++) {
+    const VoteUnit *u = &s_vote_units[i];
+    int at = MV_GROW_MS + i * MV_GROW_STEP;
+    if (t < at) continue;
+    if (t < at + MV_GROW_TIME) {
+      /* the panel outline grows from its centre */
+      int g = smoothstep256(at, at + MV_GROW_TIME, t);
+      int w = (u->w * g) / 256, h = (u->h * g) / 256;
+      if (w < 4 || h < 4) continue;
+      GPoint p[8];
+      chamfer_points(p, u->x + (u->w - w) / 2, u->y + (u->h - h) / 2, w, h, (10 * g) / 256);
+      stroke_points(ctx, p, 8, GColorOrange);
+      continue;
+    }
+    bool ok = t >= u->vote_ms;
+    done += ok;
+    int start = at + MV_GROW_TIME;
+    int bar = u->vote_ms > start ? ((t - start) * 256) / (u->vote_ms - start) : 256;
+    draw_vote_unit(ctx, u, 0, 0, ok, ok && t < u->vote_ms + TD_FRAME_MS, bar > 256 ? 256 : bar);
+  }
+  char buf[16];
+  snprintf(buf, sizeof(buf), "CONSENSUS %d/3", done);
+  draw_text_box(ctx, buf, GRect(0, 180, 200, 22), s_font_badge, done == 3 ? GColorYellow : GColorOrange,
+                GTextAlignmentCenter);
+  if (done == 3) {
+    graphics_context_set_fill_color(ctx, GColorYellow);
+    graphics_fill_rect(ctx, GRect(20, 206, 160, 16), 0, GCornerNone);
+    draw_tiny_centered(ctx, "ACCESS GRANTED", GRect(20, 206, 160, 16), 1, GColorBlack);
+  }
+}
+
+/* ---------- Transition 4: Entry Plug ----------
+ * Orange LCL floods up over the face, the rainbow bands of the plug interior rush past
+ * while the sync ratio climbs, then the bands drain down off the new screen. */
+#define EP_FLOOD_END 530
+#define EP_BANDS_END 1200
+#define EP_BAND_H 22
+#define EP_BAND_COUNT 10
+
+static GColor plug_band(int i) {
+  static const uint32_t hex[EP_BAND_COUNT] = {
+    0xFF0000, 0xFF5500, 0xFFAA00, 0xFFFF00, 0x00FF55, 0x00FFFF, 0x00AAFF, 0x0055FF, 0xAA00FF, 0xFF00FF,
+  };
+  i %= EP_BAND_COUNT;
+  if (i < 0) i += EP_BAND_COUNT;
+  return GColorFromHEX(hex[i]);
+}
+
+static void draw_fx_entry_plug(GContext *ctx, GRect bounds, int t) {
+  if (t < EP_FLOOD_END) {
+    draw_face(ctx, bounds);
+    int level = 228 - ((228 + 4) * smoothstep256(0, EP_FLOOD_END - 70, t)) / 256;
+    if (level < 0) level = 0;
+    /* LCL over the face: every other row orange, so the face still shows through */
+    graphics_context_set_stroke_color(ctx, GColorOrange);
+    graphics_context_set_stroke_width(ctx, 1);
+    for (int y = level + 1; y < 228; y += 2) graphics_draw_line(ctx, GPoint(0, y), GPoint(199, y));
+    graphics_context_set_fill_color(ctx, GColorChromeYellow);
+    graphics_fill_rect(ctx, GRect(0, level, 200, 2), 0, GCornerNone);
+    /* bubbles rising faster than the surface */
+    static const uint8_t bx[12] = {14, 37, 52, 71, 88, 103, 121, 139, 150, 168, 181, 193};
+    graphics_context_set_fill_color(ctx, GColorYellow);
+    for (int i = 0; i < 12; i++) {
+      int y = 228 + (i * 37) % 110 - (t * 2) / 5;
+      if (y > level + 2 && y < 228) graphics_fill_circle(ctx, GPoint(bx[i], y), 1 + i % 2);
+    }
+    if (t >= 130) {
+      fill_black(ctx, GRect(4, 4, 116, 16));
+      draw_text_box(ctx, "LCL INJECTION", GRect(8, 1, 112, 18), s_font_chip, GColorChromeYellow, GTextAlignmentLeft);
+    }
+    return;
+  }
+  if (t >= EP_BANDS_END) {
+    draw_peek_screen(ctx, 99);
+    int edge = ((228 + 30) * smoothstep256(EP_BANDS_END, TD_FX_PLUG_MS - 60, t)) / 256;
+    for (int i = 0; edge + i * EP_BAND_H < 228; i++) {
+      graphics_context_set_fill_color(ctx, plug_band(i + t / TD_FRAME_MS));
+      graphics_fill_rect(ctx, GRect(0, edge + i * EP_BAND_H, 200, EP_BAND_H), 0, GCornerNone);
+    }
+    if (edge < 228) {
+      graphics_context_set_fill_color(ctx, GColorWhite);
+      graphics_fill_rect(ctx, GRect(0, edge, 200, 2), 0, GCornerNone);
+    }
+    return;
+  }
+  /* bands scroll down past the plug's viewport */
+  int scroll = ((t - EP_FLOOD_END) * 18) / TD_FRAME_MS;
+  int first = scroll / EP_BAND_H, off = scroll % EP_BAND_H;
+  for (int i = -1; i * EP_BAND_H + off < 228; i++) {
+    graphics_context_set_fill_color(ctx, plug_band(i - first));
+    graphics_fill_rect(ctx, GRect(0, i * EP_BAND_H + off, 200, EP_BAND_H), 0, GCornerNone);
+  }
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_rect(ctx, GRect(0, 0, 200, 10), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(0, 218, 200, 10), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(0, 0, 10, 228), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(190, 0, 10, 228), 0, GCornerNone);
+  graphics_context_set_stroke_color(ctx, GColorDarkGray);
+  graphics_draw_rect(ctx, GRect(10, 10, 180, 208));
+  fill_black(ctx, GRect(30, 94, 140, 40));
+  draw_tiny_centered(ctx, "A10 NERVE LINK", GRect(30, 100, 140, 7), 1, GColorWhite);
+  int sync = ((t - EP_FLOOD_END) * 999) / (EP_BANDS_END - EP_FLOOD_END);
+  char buf[16];
+  snprintf(buf, sizeof(buf), "SYNC %d.%d%%", sync / 10, sync % 10);
+  draw_text_box(ctx, buf, GRect(30, 108, 140, 22), s_font_badge, GColorChromeYellow, GTextAlignmentCenter);
+}
+
+/* ---------- Transition 5: Umbilical ----------
+ * The power cable ejects from the face, the internal-battery countdown runs, then the new
+ * screen powers on from a line in the middle like an old CRT. */
+#define UB_EJECT_END 400
+#define UB_COUNT_END 1200
+
+/* seven-segment digit, s wide and 2s tall */
+static void draw_seg_digit(GContext *ctx, int x, int y, int digit, int s, GColor color) {
+  static const uint8_t segs[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F}; /* gfedcba */
+  int t = s / 5 > 2 ? s / 5 : 2, h = 2 * s;
+  uint8_t m = segs[digit % 10];
+  graphics_context_set_fill_color(ctx, color);
+  if (m & 0x01) graphics_fill_rect(ctx, GRect(x, y, s, t), 0, GCornerNone);
+  if (m & 0x02) graphics_fill_rect(ctx, GRect(x + s - t, y, t, h / 2), 0, GCornerNone);
+  if (m & 0x04) graphics_fill_rect(ctx, GRect(x + s - t, y + h / 2, t, h / 2), 0, GCornerNone);
+  if (m & 0x08) graphics_fill_rect(ctx, GRect(x, y + h - t, s, t), 0, GCornerNone);
+  if (m & 0x10) graphics_fill_rect(ctx, GRect(x, y + h / 2, t, h / 2), 0, GCornerNone);
+  if (m & 0x20) graphics_fill_rect(ctx, GRect(x, y, t, h / 2), 0, GCornerNone);
+  if (m & 0x40) graphics_fill_rect(ctx, GRect(x, y + h / 2 - t / 2, s, t), 0, GCornerNone);
+}
+
+static void draw_fx_umbilical(GContext *ctx, GRect bounds, int t) {
+  int frame = t / TD_FRAME_MS;
+  if (t < UB_EJECT_END) {
+    draw_face(ctx, bounds);
+    if (frame == 1 || frame == 3) {
+      /* power flicker */
+      graphics_context_set_stroke_color(ctx, GColorBlack);
+      graphics_context_set_stroke_width(ctx, 1);
+      for (int y = 0; y < 228; y += 2) graphics_draw_line(ctx, GPoint(0, y), GPoint(199, y));
+    }
+    /* the plug drops out through the bottom edge, cable trailing */
+    int py = 200 + (t * 8) / TD_FRAME_MS;
+    if (py < 228) {
+      graphics_context_set_fill_color(ctx, GColorDarkGray);
+      graphics_fill_rect(ctx, GRect(92, py + 18, 16, 228), 0, GCornerNone);
+      graphics_context_set_fill_color(ctx, GColorLightGray);
+      graphics_fill_rect(ctx, GRect(80, py, 40, 18), 0, GCornerNone);
+      graphics_context_set_stroke_color(ctx, GColorWhite);
+      graphics_draw_rect(ctx, GRect(80, py, 40, 18));
+    }
+    if (t >= 130) {
+      graphics_context_set_fill_color(ctx, GColorRed);
+      graphics_fill_rect(ctx, GRect(0, 96, 200, 32), 0, GCornerNone);
+      draw_tiny_centered(ctx, "UMBILICAL CABLE DISCONNECTED", GRect(0, 96, 200, 32), 1, GColorBlack);
+    }
+    return;
+  }
+  if (t >= UB_COUNT_END) {
+    /* power on from a line: the screen opens out from the middle */
+    int half = (114 * smoothstep256(UB_COUNT_END, TD_FX_UMBILICAL_MS - 40, t)) / 256;
+    draw_peek_screen(ctx, 99);
+    fill_black(ctx, GRect(0, 0, 200, 114 - half));
+    fill_black(ctx, GRect(0, 114 + half, 200, 114 - half));
+    graphics_context_set_fill_color(ctx, GColorWhite);
+    graphics_fill_rect(ctx, GRect(0, 113 - half, 200, 1), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(0, 114 + half, 200, 1), 0, GCornerNone);
+    return;
+  }
+
+  fill_black(ctx, bounds);
+  graphics_context_set_fill_color(ctx, (frame / 2) % 2 ? GColorDarkCandyAppleRed : GColorRed);
+  graphics_fill_rect(ctx, GRect(0, 0, 200, 22), 0, GCornerNone);
+  draw_text_box(ctx, "INTERNAL POWER", GRect(0, 1, 200, 18), s_font_chip, GColorBlack, GTextAlignmentCenter);
+  draw_tiny_text(ctx, "ACTIVE TIME REMAINING", 8, 32, 1, GColorRed);
+
+  /* 5:00.00 counting down hard */
+  int cs = 500 - ((t - UB_EJECT_END) * 37) / TD_FRAME_MS;
+  if (cs < 0) cs = 0;
+  int s = cs / 100, c = cs % 100;
+  draw_seg_digit(ctx, 10, 52, 0, 22, GColorRed);
+  graphics_context_set_fill_color(ctx, GColorRed);
+  graphics_fill_rect(ctx, GRect(37, 62, 4, 4), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(37, 84, 4, 4), 0, GCornerNone);
+  draw_seg_digit(ctx, 46, 52, s / 10, 22, GColorRed);
+  draw_seg_digit(ctx, 74, 52, s % 10, 22, GColorRed);
+  graphics_fill_rect(ctx, GRect(101, 92, 4, 4), 0, GCornerNone);
+  draw_seg_digit(ctx, 110, 70, c / 10, 13, GColorRed);
+  draw_seg_digit(ctx, 128, 70, c % 10, 13, GColorRed);
+
+  draw_tiny_text(ctx, "EXTERNAL", 10, 112, 1, GColorDarkGray);
+  draw_tiny_text(ctx, "0 W", 190 - tiny_text_width("0 W", 1), 112, 1, GColorDarkGray);
+  graphics_context_set_stroke_color(ctx, GColorDarkCandyAppleRed);
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_line(ctx, GPoint(0, 124), GPoint(199, 124));
+
+  /* spinner and draining battery cells */
+  graphics_context_set_stroke_width(ctx, 2);
+  for (int i = 0; i < 12; i++) {
+    int32_t a = ((i + frame) % 12) * (TRIG_MAX_ANGLE / 12);
+    int sn = sin_lookup(a), cn = sin_lookup(a + TRIG_MAX_ANGLE / 4);
+    graphics_context_set_stroke_color(ctx, i < 8 ? GColorRed : GColorBulgarianRose);
+    graphics_draw_line(ctx, GPoint(30 + (10 * cn) / TRIG_MAX_RATIO, 152 + (10 * sn) / TRIG_MAX_RATIO),
+                       GPoint(30 + (18 * cn) / TRIG_MAX_RATIO, 152 + (18 * sn) / TRIG_MAX_RATIO));
+  }
+  graphics_context_set_stroke_width(ctx, 1);
+  int cells = 10 - (t - UB_EJECT_END) / (2 * TD_FRAME_MS);
+  for (int i = 0; i < 10; i++) {
+    graphics_context_set_fill_color(ctx, i < cells ? GColorRed : GColorBulgarianRose);
+    graphics_fill_rect(ctx, GRect(62 + i * 13, 142, 10, 20), 0, GCornerNone);
+  }
+  draw_text_box(ctx, "SWITCHING DISPLAY", GRect(0, 176, 200, 18), s_font_chip, GColorChromeYellow, GTextAlignmentCenter);
+  draw_tiny_centered(ctx, "STOP  SLOW  NORMAL  RACING", GRect(0, 204, 200, 7), 1, GColorRed);
+}
+
 static void canvas_update_proc(Layer *layer, GContext *ctx) {
   GRect bounds = layer_get_bounds(layer);
   switch (s_peek.phase) {
     case TD_PEEK_HOLD: draw_peek_screen(ctx, 99); return;
     case TD_PEEK_IN:
     case TD_PEEK_OUT: /* the return plays the opening backwards */
-      if (s_peek.fx == TD_FX_EMERGENCY_HEX) draw_fx_hex(ctx, bounds, td_peek_frame_ms(&s_peek));
-      else draw_fx_sync(ctx, bounds, td_peek_frame_ms(&s_peek));
+      switch (s_peek.fx) {
+        case TD_FX_EMERGENCY_HEX: draw_fx_hex(ctx, bounds, td_peek_frame_ms(&s_peek)); break;
+        case TD_FX_MAGI_VOTE: draw_fx_magi_vote(ctx, bounds, td_peek_frame_ms(&s_peek)); break;
+        case TD_FX_ENTRY_PLUG: draw_fx_entry_plug(ctx, bounds, td_peek_frame_ms(&s_peek)); break;
+        case TD_FX_UMBILICAL: draw_fx_umbilical(ctx, bounds, td_peek_frame_ms(&s_peek)); break;
+        default: draw_fx_sync(ctx, bounds, td_peek_frame_ms(&s_peek)); break;
+      }
       return;
     default: draw_face(ctx, bounds); return;
   }
@@ -1803,6 +2104,7 @@ static TdPeekEnv peek_env(void) {
   return (TdPeekEnv){
     .shake = s_settings.v[TD_SET_SHAKE],
     .fx = s_settings.v[TD_SET_SHAKE_FX],
+    .random = (uint32_t)rand(),
     .motion = s_settings.v[TD_SET_MOTION],
     .battery_pct = s_battery_pct,
     .charging = s_battery_charging,
@@ -2202,6 +2504,7 @@ static void main_window_unload(Window *window) {
 }
 
 static void init(void) {
+  srand((unsigned)time(NULL)); /* only Shuffle uses it */
   load_settings();
   load_weather_cache();
   load_forecast_cache();

@@ -11,7 +11,7 @@ static const int s_defaults[TD_SETTING_COUNT] = {
 };
 static const int s_max[TD_SETTING_COUNT] = {
   TD_CLOCK_12H, TD_LAYOUT_STEPS_BATTERY, TD_ACCENT_CYAN, TD_TEMP_F, TD_SYNC_PACE,
-  TD_MOTION_FULL, TD_SHAKE_HERMES, TD_FX_EMERGENCY_HEX, TD_VIBE_ON, TD_TZ2_CITY_COUNT - 1, TD_HERMES_ON,
+  TD_MOTION_FULL, TD_SHAKE_HERMES, TD_FX_SHUFFLE, TD_VIBE_ON, TD_TZ2_CITY_COUNT - 1, TD_HERMES_ON,
 };
 
 int td_setting_default(int id) {
@@ -654,7 +654,21 @@ const char *td_decision_name(TdDecision d) {
 /* ---------- Shake screen ---------- */
 
 int td_fx_duration(int fx) {
-  return fx == TD_FX_EMERGENCY_HEX ? TD_FX_HEX_MS : TD_FX_SYNC_MS;
+  switch (fx) {
+    case TD_FX_EMERGENCY_HEX: return TD_FX_HEX_MS;
+    case TD_FX_MAGI_VOTE: return TD_FX_MAGI_MS;
+    case TD_FX_ENTRY_PLUG: return TD_FX_PLUG_MS;
+    case TD_FX_UMBILICAL: return TD_FX_UMBILICAL_MS;
+    default: return TD_FX_SYNC_MS;
+  }
+}
+
+int td_fx_pick(int setting, int last, uint32_t random) {
+  if (setting >= 0 && setting < TD_FX_COUNT) return setting;
+  if (setting != TD_FX_SHUFFLE) return TD_FX_SYNC_GRAPH;
+  if (last < 0 || last >= TD_FX_COUNT) return (int)(random % TD_FX_COUNT);
+  int i = (int)(random % (TD_FX_COUNT - 1));
+  return i >= last ? i + 1 : i;
 }
 
 int td_fx_max_steps(int fx) {
@@ -716,7 +730,8 @@ TdPeekEvent td_peek_tap(TdPeek *p, const TdPeekEnv *env, int64_t now_ms) {
   }
   if (env->shake < TD_SHAKE_WEATHER || env->shake > TD_SHAKE_HERMES) return TD_PEEK_NOOP;
   p->screen = env->shake;
-  p->fx = env->fx == TD_FX_EMERGENCY_HEX ? TD_FX_EMERGENCY_HEX : TD_FX_SYNC_GRAPH;
+  p->fx = td_fx_pick(env->fx, p->played ? p->fx : -1, env->random);
+  p->played = true;
   p->t_ms = 0;
   p->steps = 0;
   p->opened_ms = now_ms;

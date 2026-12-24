@@ -33,7 +33,7 @@ var SETTINGS = {
   SYNC_SOURCE: {max: 4, def: 0}, /* 4: steps vs typical day */
   ANIMATION: {max: 2, def: 2}, /* 0 off, 1 subtle, 2 full */
   SHAKE_SCREEN: {max: 4, def: 2}, /* 0 off, 1 weather forecast, 2 heart rate, 3 steps, 4 Hermes */
-  SHAKE_FX: {max: 1, def: 0}, /* 0 Sync Graph, 1 Emergency Hex */
+  SHAKE_FX: {max: 5, def: 0}, /* 0 Sync Graph, 1 Emergency Hex, 2 MAGI Vote, 3 Entry Plug, 4 Umbilical, 5 Shuffle */
   LINK_VIBE: {max: 1, def: 0}, /* buzz when the phone disconnects */
   TZ2: {max: 17, def: 0}, /* second time zone: index into TZ2_CITIES, 0 off */
   HERMES: {max: 1, def: 0} /* Hermes status via the Hermes for Index plugin: 0 off, 1 on */
@@ -820,7 +820,7 @@ function buildConfigHtml(settings) {
     select('SYNC_SOURCE', 'SYNC rail source', settings, ['Data freshness', 'Steps progress', 'Battery level', 'Aesthetic diagnostic', 'Steps vs typical day']) +
     select('ANIMATION', 'Animations', settings, ['Off', 'Subtle (MAGI check only)', 'Full (system boot + MAGI check)']) +
     select('SHAKE_SCREEN', 'Shake to show', settings, ['Off', 'Weather, next 6 hours', 'Heart rate, last 3 hours', 'Steps, today', 'Hermes status']) +
-    select('SHAKE_FX', 'Shake transition', settings, ['Sync Graph', 'Emergency Hex']) +
+    select('SHAKE_FX', 'Shake transition', settings, ['Sync Graph', 'Emergency Hex', 'MAGI Vote', 'Entry Plug', 'Umbilical', 'Shuffle (a different one each time)']) +
     select('LINK_VIBE', 'Phone disconnect alert', settings, ['Off', 'Buzz and flash LINK LOST']) +
     select('TZ2', 'Second time zone', settings, TZ2_CITIES.map(function(c) { return c ? c.name + ' (' + c.code + ')' : 'Off'; })) +
     select('HERMES', 'Hermes agent (optional)', settings, ['Off', 'On: needs the Hermes for Index plugin']) +

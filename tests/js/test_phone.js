@@ -433,10 +433,13 @@ test('forecast stops at missing or out-of-order hours and never invents data', f
 test('shake settings are stored, clamped and on the config page', function() {
   eq(phoneLib.sanitizeSettings({SHAKE_SCREEN: 2, SHAKE_FX: 1}), {SHAKE_SCREEN: 2, SHAKE_FX: 1}, 'kept');
   eq(phoneLib.sanitizeSettings({SHAKE_SCREEN: 5, SHAKE_FX: 7}), {SHAKE_SCREEN: 2, SHAKE_FX: 0}, 'out of range');
+  eq(phoneLib.sanitizeSettings({SHAKE_FX: 5}), {SHAKE_FX: 5}, 'shuffle kept');
   eq(phoneLib.sanitizeSettings({SHAKE_SCREEN: 3}), {SHAKE_SCREEN: 3}, 'steps screen');
   var html = phoneLib.buildConfigHtml({SHAKE_SCREEN: 1, SHAKE_FX: 1});
   check(html.indexOf('id="SHAKE_SCREEN"') > 0 && html.indexOf('id="SHAKE_FX"') > 0, 'selects present');
   check(html.indexOf('<option value="1" selected>Emergency Hex') > 0, 'current transition selected');
+  check(html.indexOf('<option value="4">Umbilical<') > 0 && html.indexOf('<option value="5">Shuffle') > 0,
+        'new transitions and shuffle offered');
 });
 
 /* ---------- Pebble plugin weather source ---------- */
