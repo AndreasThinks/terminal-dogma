@@ -13,7 +13,9 @@ enum { TD_TEMP_C, TD_TEMP_F };
 enum { TD_SYNC_FRESHNESS, TD_SYNC_STEPS, TD_SYNC_BATTERY, TD_SYNC_AESTHETIC, TD_SYNC_PACE };
 enum { TD_MOTION_OFF, TD_MOTION_SUBTLE, TD_MOTION_FULL };
 enum { TD_SHAKE_OFF, TD_SHAKE_WEATHER, TD_SHAKE_HEART, TD_SHAKE_STEPS, TD_SHAKE_HERMES };
-enum { TD_FX_SYNC_GRAPH, TD_FX_EMERGENCY_HEX };
+/* TD_FX_SHUFFLE is a setting value only: each opening picks one of the others. */
+enum { TD_FX_SYNC_GRAPH, TD_FX_EMERGENCY_HEX, TD_FX_MAGI_VOTE, TD_FX_ENTRY_PLUG, TD_FX_UMBILICAL, TD_FX_SHUFFLE };
+#define TD_FX_COUNT TD_FX_SHUFFLE /* transitions that can actually play */
 enum { TD_VIBE_OFF, TD_VIBE_ON };
 enum { TD_HERMES_OFF, TD_HERMES_ON };
 
@@ -303,13 +305,16 @@ int td_anim_pass_count(const TdAnim *a);
 const char *td_decision_name(TdDecision d);
 
 /* ---------- Shake screen ----------
- * A wrist shake opens the chosen screen (weather or heart rate) through one of two
- * transitions, holds it, then plays the same transition in reverse back to the face.
+ * A wrist shake opens the chosen screen through the chosen transition (or a shuffled one),
+ * holds it, then plays the same transition in reverse back to the face.
  * A second shake starts that return early. */
 #define TD_PEEK_HOLD_MS 10000   /* screen returns to the face after this */
 #define TD_PEEK_DEBOUNCE_MS 1500 /* one shake fires several taps; ignore them this long */
 #define TD_FX_SYNC_MS 1650
 #define TD_FX_HEX_MS 1450
+#define TD_FX_MAGI_MS 1600
+#define TD_FX_PLUG_MS 1600
+#define TD_FX_UMBILICAL_MS 1500
 
 typedef enum { TD_PEEK_IDLE, TD_PEEK_IN, TD_PEEK_HOLD, TD_PEEK_OUT } TdPeekPhase;
 typedef enum {
@@ -325,11 +330,13 @@ typedef struct {
   int64_t opened_ms;   /* wall clock at opening, for the debounce */
   int64_t cut_ms;      /* wall clock of a shake that closed it with a hard cut */
   bool cut_by_tap;     /* cut_ms is set: the rest of that shake must not reopen it */
+  bool played;         /* fx holds the previous opening's transition (for shuffle) */
 } TdPeek;
 
 typedef struct {
   int shake;           /* TD_SET_SHAKE */
-  int fx;              /* TD_SET_SHAKE_FX */
+  int fx;              /* TD_SET_SHAKE_FX, TD_FX_SHUFFLE included */
+  uint32_t random;     /* any random value; used only by TD_FX_SHUFFLE */
   int motion;          /* TD_SET_MOTION: Off means a hard cut */
   int battery_pct;
   bool charging;
@@ -351,5 +358,8 @@ bool td_peek_step(TdPeek *p, int dt_ms);
 int td_peek_frame_ms(const TdPeek *p);
 void td_peek_close(TdPeek *p);
 int td_fx_duration(int fx);
+/* The transition an opening plays: the setting itself, or for TD_FX_SHUFFLE a random one
+ * that is never the same as `last` (the previous opening's) twice in a row. */
+int td_fx_pick(int setting, int last, uint32_t random);
 int td_fx_max_steps(int fx);
 bool td_peek_open(const TdPeek *p);

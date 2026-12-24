@@ -68,7 +68,7 @@ TEST(settings_schema3_keeps_shake_choice_and_writes_nothing) {
   CHECK(s.v[TD_SET_SHAKE_FX] == TD_FX_EMERGENCY_HEX);
   CHECK(write == 0);
   stored[TD_SET_SHAKE] = TD_SHAKE_HERMES + 1;
-  stored[TD_SET_SHAKE_FX] = 2;
+  stored[TD_SET_SHAKE_FX] = TD_FX_SHUFFLE + 1;
   write = td_settings_load(&s, stored, 0xFF, 3);
   CHECK(s.v[TD_SET_SHAKE] == TD_SHAKE_HEART); /* invalid and old default fall back to HR */
   CHECK(s.v[TD_SET_SHAKE_FX] == TD_FX_SYNC_GRAPH);
@@ -608,7 +608,7 @@ TEST(hr_stats_ignore_missing_buckets) {
 /* ---------- shake screen ---------- */
 
 static TdPeekEnv peek_env(int shake, int fx, int motion, int batt) {
-  TdPeekEnv e = {shake, fx, motion, batt, false};
+  TdPeekEnv e = {shake, fx, 0, motion, batt, false};
   return e;
 }
 
@@ -626,8 +626,60 @@ TEST(peek_off_ignores_shakes) {
   CHECK(!td_peek_step(&p, TD_FRAME_MS));
 }
 
+TEST(fx_durations_cover_every_transition) {
+  CHECK(td_fx_duration(TD_FX_MAGI_VOTE) == TD_FX_MAGI_MS);
+  CHECK(td_fx_duration(TD_FX_ENTRY_PLUG) == TD_FX_PLUG_MS);
+  CHECK(td_fx_duration(TD_FX_UMBILICAL) == TD_FX_UMBILICAL_MS);
+  for (int fx = TD_FX_SYNC_GRAPH; fx < TD_FX_COUNT; fx++) CHECK(td_fx_duration(fx) > 0 && td_fx_duration(fx) <= 2000);
+}
+
+TEST(fx_pick_passes_real_choices_through) {
+  for (int fx = TD_FX_SYNC_GRAPH; fx < TD_FX_COUNT; fx++) {
+    CHECK(td_fx_pick(fx, -1, 12345) == fx);
+    CHECK(td_fx_pick(fx, fx, 12345) == fx);
+  }
+  CHECK(td_fx_pick(-3, -1, 7) == TD_FX_SYNC_GRAPH);
+  CHECK(td_fx_pick(TD_FX_SHUFFLE + 1, -1, 7) == TD_FX_SYNC_GRAPH);
+}
+
+TEST(fx_pick_shuffle_never_repeats_and_reaches_all) {
+  int seen[TD_FX_COUNT] = {0};
+  for (uint32_t r = 0; r < 200; r++) {
+    int first = td_fx_pick(TD_FX_SHUFFLE, -1, r * 2654435761u);
+    CHECK(first >= 0 && first < TD_FX_COUNT);
+    seen[first]++;
+    for (int last = 0; last < TD_FX_COUNT; last++) {
+      int fx = td_fx_pick(TD_FX_SHUFFLE, last, r * 2654435761u);
+      CHECK(fx >= 0 && fx < TD_FX_COUNT && fx != last);
+    }
+  }
+  for (int fx = 0; fx < TD_FX_COUNT; fx++) CHECK(seen[fx] > 0);
+}
+
+TEST(peek_shuffle_keeps_its_pick_for_the_return_and_changes_next_time) {
+  TdPeek p = {0};
+  TdPeekEnv e = peek_env(TD_SHAKE_HEART, TD_FX_SHUFFLE, TD_MOTION_FULL, 80);
+  int64_t now = 1000;
+  int last = -1;
+  for (int i = 0; i < 20; i++) {
+    e.random = (uint32_t)(i * 7919u + 13u);
+    CHECK(td_peek_tap(&p, &e, now) == TD_PEEK_OPEN_FX);
+    CHECK(p.fx >= 0 && p.fx < TD_FX_COUNT && p.fx != last);
+    int fx = p.fx;
+    peek_run(&p, TD_FRAME_MS);
+    now += 5000;
+    e.random = 99u; /* a new random value must not change the return's transition */
+    CHECK(td_peek_dismiss(&p, &e) == TD_PEEK_CLOSE_FX);
+    CHECK(p.fx == fx);
+    peek_run(&p, TD_FRAME_MS);
+    CHECK(p.phase == TD_PEEK_IDLE);
+    last = fx;
+    now += 5000;
+  }
+}
+
 TEST(peek_opens_with_chosen_transition_then_holds) {
-  for (int fx = TD_FX_SYNC_GRAPH; fx <= TD_FX_EMERGENCY_HEX; fx++) {
+  for (int fx = TD_FX_SYNC_GRAPH; fx < TD_FX_COUNT; fx++) {
     TdPeek p = {0};
     TdPeekEnv e = peek_env(TD_SHAKE_HEART, fx, TD_MOTION_SUBTLE, 80);
     CHECK(td_peek_tap(&p, &e, 1000) == TD_PEEK_OPEN_FX);
@@ -671,7 +723,7 @@ TEST(peek_one_shake_burst_does_not_close_it) {
 }
 
 TEST(peek_return_plays_the_same_transition_backwards) {
-  for (int fx = TD_FX_SYNC_GRAPH; fx <= TD_FX_EMERGENCY_HEX; fx++) {
+  for (int fx = TD_FX_SYNC_GRAPH; fx < TD_FX_COUNT; fx++) {
     TdPeek p = {0};
     TdPeekEnv e = peek_env(TD_SHAKE_WEATHER, fx, TD_MOTION_FULL, 80);
     td_peek_tap(&p, &e, 0);
@@ -744,7 +796,7 @@ TEST(peek_cut_return_is_not_reopened_by_the_same_shake) {
 TEST(peek_transition_always_terminates) {
   int dts[] = {0, 1, -50, 100000, TD_FRAME_MS};
   for (unsigned i = 0; i < sizeof(dts) / sizeof(dts[0]); i++) {
-    for (int fx = TD_FX_SYNC_GRAPH; fx <= TD_FX_EMERGENCY_HEX; fx++) {
+    for (int fx = TD_FX_SYNC_GRAPH; fx < TD_FX_COUNT; fx++) {
       TdPeek p = {0};
       TdPeekEnv e = peek_env(TD_SHAKE_HEART, fx, TD_MOTION_FULL, 80);
       td_peek_tap(&p, &e, 0);
@@ -1027,6 +1079,9 @@ TEST(tiny_font_covers_every_hud_string) {
     "TURN ON HERMES IN SETTINGS", "INSTALL HERMES FOR INDEX", "ALLOW IN THE PEBBLE APP", "SIGN IN TO THE PLUGIN",
     "HERMES DID NOT ANSWER", "WAITING FOR THE PHONE", "NO RECENT READ FROM THE PHONE",
     "NEEDS THE HERMES FOR INDEX PLUGIN",
+    /* shake transitions */
+    "DELIBERATION", "VOTING", "VOTE CAST", "ACCESS GRANTED", "A10 NERVE LINK", "UMBILICAL CABLE DISCONNECTED",
+    "ACTIVE TIME REMAINING", "EXTERNAL", "0 W", "STOP  SLOW  NORMAL  RACING",
   };
   for (unsigned i = 0; i < sizeof(fixed) / sizeof(fixed[0]); i++) {
     if (!all_glyphs(fixed[i])) printf("  missing glyph in \"%s\"\n", fixed[i]);
@@ -1077,6 +1132,10 @@ int main(void) {
   RUN(forecast_rain_callout_and_labels);
   RUN(hr_stats_ignore_missing_buckets);
   RUN(peek_off_ignores_shakes);
+  RUN(fx_durations_cover_every_transition);
+  RUN(fx_pick_passes_real_choices_through);
+  RUN(fx_pick_shuffle_never_repeats_and_reaches_all);
+  RUN(peek_shuffle_keeps_its_pick_for_the_return_and_changes_next_time);
   RUN(peek_opens_with_chosen_transition_then_holds);
   RUN(peek_cuts_without_frames_when_motion_off_or_battery_low);
   RUN(peek_one_shake_burst_does_not_close_it);

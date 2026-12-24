@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.25
+
+- Three new shake transitions: **MAGI Vote** (the three MAGI approve one by one, then split apart), **Entry Plug** (LCL flood and the plug's rainbow interior) and **Umbilical** (cable eject, internal-power countdown, CRT power-on). Each plays in reverse on the way back, like the others.
+- **Shuffle** transition setting: each opening picks one of the five at random, never the same one twice in a row.
+- No settings schema change: the existing transition values keep their meaning.
+
 ## 1.0.24
 
 - **Hermes agent** status, optional and off by default, for people using the Hermes for Index Pebble plugin. While off nothing is subscribed, sent or drawn (the face renders identically).
