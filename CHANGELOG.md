@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.26
+
+- The Hermes shake screen now fills its empty lower half with the reply: up to about eight lines with no approval pending, instead of stopping at 100 characters. The phone sends up to 300 bytes, and the watch keeps 300. Hermes for Index 0.1.16 or later is needed for replies longer than 100 characters, since earlier versions cut them before they reach the face.
+- AppMessage inbox raised to 1024 bytes for the longer Hermes summary.
+
 ## 1.0.25
 
 - Three new shake transitions: **MAGI Vote** (the three MAGI approve one by one, then split apart), **Entry Plug** (LCL flood and the plug's rainbow interior) and **Umbilical** (cable eject, internal-power countdown, CRT power-on). Each plays in reverse on the way back, like the others.

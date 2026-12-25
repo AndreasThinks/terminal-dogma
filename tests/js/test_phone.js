@@ -878,8 +878,8 @@ test('Hermes text is cut to the watch buffers on character boundaries', function
   eq(phoneLib.cleanText('ab\ud83d\udc4dc', 5), 'ab', 'emoji not split');
   eq(phoneLib.cleanText('ab\ud83d\udc4dc', 6), 'ab\ud83d\udc4d', 'emoji kept whole');
   eq(phoneLib.cleanText({text: ' x\ty '}, 10), 'x y', 'whitespace');
-  var long = new Array(300).join('z');
-  eq(phoneLib.parseHermesWatch(hermesWatchEnvelope('Idle', 0, long)).reply.length, 100, 'reply at most 100 bytes');
+  var long = new Array(500).join('z');
+  eq(phoneLib.parseHermesWatch(hermesWatchEnvelope('Idle', 0, long)).reply.length, 300, 'reply at most 300 bytes');
   eq(phoneLib.parseHermesWatch({instances: []}), {state: 0, reply: ''}, 'empty envelope');
   eq(phoneLib.parseHermesApprovals({instances: []}).count, 0, 'no approvals');
   var ms = hermesApprovalsEnvelope(1);
