@@ -1,9 +1,17 @@
 # Changelog
 
-## 1.0.26
+## 1.0.27
 
 - The Hermes shake screen now fills its empty lower half with the reply: up to about eight lines with no approval pending, instead of stopping at 100 characters. The phone sends up to 300 bytes, and the watch keeps 300. Hermes for Index 0.1.16 or later is needed for replies longer than 100 characters, since earlier versions cut them before they reach the face.
 - AppMessage inbox raised to 1024 bytes for the longer Hermes summary.
+
+## 1.0.26
+
+- **Heart-rate graph fills in.** The shake screen now builds its 18 ten-minute slots from the watch's per-minute Health history in one pass (`health_service_get_minute_history`), instead of asking the firmware for 18 separate averages.
+  - PebbleOS refuses heart-rate averages that start more than 2 hours ago, so the oldest hour (-3H to -2H) was always blank.
+  - On some watches the per-slot averages came back empty, leaving only the newest slot, which the firmware tops up with the live reading: one dot, whatever the sampling setting.
+  - Minutes the firmware marks invalid (gaps it pads with 255 bpm) are skipped, so they no longer inflate a slot's average.
+  - When the newest minutes are not in history yet, the last slot uses the current reading (at most 15 minutes old), as before.
 
 ## 1.0.25
 

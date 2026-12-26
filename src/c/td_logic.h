@@ -106,6 +106,14 @@ int td_temp_in_unit(int temp_c, int unit);
 typedef struct { int count, min, max, avg; } TdHrStats;
 /* Statistics over buckets with a reading (value > 0). count is 0 when there are none. */
 TdHrStats td_hr_stats(const int16_t *bpm, int n);
+/* Running sums for building the buckets from the watch's per-minute history. */
+typedef struct { int32_t sum[TD_HR_BUCKETS]; int16_t n[TD_HR_BUCKETS]; } TdHrAccum;
+/* Adds one minute record that starts at minute_utc to the bucket it falls in, for a 3-hour
+ * window starting at window_start. Ignored when invalid, when bpm is 0 or 255 (the firmware
+ * pads missing minutes with 0xFF), or when the minute is outside the window. */
+void td_hr_accum_add(TdHrAccum *acc, int64_t window_start, int64_t minute_utc, int bpm, bool invalid);
+/* Writes each bucket's rounded average into bpm (0 for a bucket with no minutes). */
+void td_hr_accum_finish(const TdHrAccum *acc, int16_t *bpm);
 /* Maps v in [lo, hi] onto [y_bottom, y_top] (screen y grows downwards), with a 10% margin. */
 int td_scale_y(int v, int lo, int hi, int y_top, int y_bottom);
 

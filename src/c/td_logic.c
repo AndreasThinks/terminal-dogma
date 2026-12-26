@@ -177,6 +177,20 @@ TdHrStats td_hr_stats(const int16_t *bpm, int n) {
   return st;
 }
 
+void td_hr_accum_add(TdHrAccum *acc, int64_t window_start, int64_t minute_utc, int bpm, bool invalid) {
+  if (!acc || invalid || bpm <= 0 || bpm >= 255 || minute_utc < window_start) return;
+  int64_t i = (minute_utc - window_start) / TD_HR_BUCKET_S;
+  if (i >= TD_HR_BUCKETS) return;
+  acc->sum[i] += bpm;
+  acc->n[i]++;
+}
+
+void td_hr_accum_finish(const TdHrAccum *acc, int16_t *bpm) {
+  for (int i = 0; i < TD_HR_BUCKETS; i++) {
+    bpm[i] = acc->n[i] ? (int16_t)((acc->sum[i] + acc->n[i] / 2) / acc->n[i]) : 0;
+  }
+}
+
 int td_scale_y(int v, int lo, int hi, int y_top, int y_bottom) {
   int span = y_bottom - y_top;
   int margin = span / 10;
