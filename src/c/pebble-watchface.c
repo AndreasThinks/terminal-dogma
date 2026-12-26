@@ -2048,20 +2048,41 @@ static int32_t tuple_int(const Tuple *t) {
 /* ---------- Shake screen ---------- */
 
 /* Health is read once, when the screen opens: 10-minute averages over the last 3 hours.
+ * Built from the watch's per-minute history in one pass. The firmware's own HR averages
+ * refuse anything that starts more than 2 hours ago and query history once per bucket,
+ * which left most of the graph empty on real watches.
  * A bucket the firmware has no heart rate for stays 0 and is drawn as a gap. */
+#define TD_HR_MINUTE_CHUNK 60
+
 static void peek_read_heart(void) {
   memset(s_hr_hist, 0, sizeof(s_hr_hist));
 #if defined(PBL_HEALTH)
-  time_t end = time(NULL);
-  time_t start = end - TD_HR_BUCKETS * TD_HR_BUCKET_S;
-  for (int i = 0; i < TD_HR_BUCKETS; i++) {
-    time_t a = start + i * TD_HR_BUCKET_S, b = a + TD_HR_BUCKET_S;
-    if (health_service_metric_aggregate_averaged_accessible(HealthMetricHeartRateBPM, a, b, HealthAggregationAvg,
-          HealthServiceTimeScopeOnce) & HealthServiceAccessibilityMaskAvailable) {
-      HealthValue v = health_service_aggregate_averaged(HealthMetricHeartRateBPM, a, b, HealthAggregationAvg,
-                                                        HealthServiceTimeScopeOnce);
-      s_hr_hist[i] = (v > 0 && v < 255) ? (int16_t)v : 0;
+  time_t now = time(NULL);
+  time_t window_start = now - TD_HR_BUCKETS * TD_HR_BUCKET_S;
+  HealthMinuteData *minutes = malloc(TD_HR_MINUTE_CHUNK * sizeof(HealthMinuteData));
+  TdHrAccum *acc = calloc(1, sizeof(TdHrAccum));
+  if (minutes && acc) {
+    time_t next = window_start;
+    while (next < now) {
+      time_t t0 = next, t1 = now;
+      uint32_t n = health_service_get_minute_history(minutes, TD_HR_MINUTE_CHUNK, &t0, &t1);
+      if (n == 0) break;
+      for (uint32_t i = 0; i < n; i++) {
+        td_hr_accum_add(acc, window_start, (int64_t)t0 + (int64_t)i * 60, minutes[i].heart_rate_bpm,
+                        minutes[i].is_invalid);
+      }
+      time_t after = t0 + (time_t)n * 60;
+      if (after <= next) break; /* no progress: stop rather than spin */
+      next = after;
     }
+    td_hr_accum_finish(acc, s_hr_hist);
+  }
+  free(minutes);
+  free(acc);
+  /* The newest minutes may not be in history yet: use the current reading (at most
+   * 15 minutes old) for the last bucket when it has nothing else. */
+  if (s_hr.valid && s_hr_hist[TD_HR_BUCKETS - 1] == 0 && s_hr.value > 0 && s_hr.value < 255) {
+    s_hr_hist[TD_HR_BUCKETS - 1] = (int16_t)s_hr.value;
   }
 #endif
   s_hr_stats = td_hr_stats(s_hr_hist, TD_HR_BUCKETS);
