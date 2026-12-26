@@ -603,6 +603,30 @@ TEST(hr_stats_ignore_missing_buckets) {
   CHECK(top >= 66 + 9 && bottom <= 165 - 9);
   CHECK(td_scale_y(200, 64, 110, 66, 165) == top);
   CHECK(td_scale_y(70, 70, 70, 66, 165) == (66 + 165) / 2);
+
+  /* buckets from minute history: 3-hour window, 10-minute buckets, padding ignored */
+  TdHrAccum acc;
+  memset(&acc, 0, sizeof(acc));
+  const int64_t w = 1000000;
+  td_hr_accum_add(&acc, w, w, 60, false);                  /* bucket 0 */
+  td_hr_accum_add(&acc, w, w + 60, 63, false);             /* bucket 0 */
+  td_hr_accum_add(&acc, w, w + 120, 0, false);             /* no reading */
+  td_hr_accum_add(&acc, w, w + 180, 255, true);            /* firmware gap padding */
+  td_hr_accum_add(&acc, w, w + 240, 255, false);           /* 0xFF without the flag */
+  td_hr_accum_add(&acc, w, w + 240, 90, true);             /* flagged invalid */
+  td_hr_accum_add(&acc, w, w - 60, 99, false);             /* before the window */
+  td_hr_accum_add(&acc, w, w + 30 * 60, 120, false);       /* bucket 3: 2.5 h ago, past the old 2 h cap */
+  td_hr_accum_add(&acc, w, w + 3 * 3600 - 60, 80, false);  /* last minute, bucket 17 */
+  td_hr_accum_add(&acc, w, w + 3 * 3600, 80, false);       /* past the window */
+  int16_t hist[TD_HR_BUCKETS];
+  td_hr_accum_finish(&acc, hist);
+  CHECK(hist[0] == 62); /* (60 + 63) / 2 rounded */
+  CHECK(hist[1] == 0);
+  CHECK(hist[3] == 120);
+  CHECK(hist[17] == 80);
+  st = td_hr_stats(hist, TD_HR_BUCKETS);
+  CHECK(st.count == 3);
+  td_hr_accum_add(NULL, w, w, 70, false); /* no crash */
 }
 
 /* ---------- shake screen ---------- */

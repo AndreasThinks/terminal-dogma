@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.26
+
+- **Heart-rate graph fills in.** The shake screen now builds its 18 ten-minute slots from the watch's per-minute Health history in one pass (`health_service_get_minute_history`), instead of asking the firmware for 18 separate averages.
+  - PebbleOS refuses heart-rate averages that start more than 2 hours ago, so the oldest hour (-3H to -2H) was always blank.
+  - On some watches the per-slot averages came back empty, leaving only the newest slot, which the firmware tops up with the live reading: one dot, whatever the sampling setting.
+  - Minutes the firmware marks invalid (gaps it pads with 255 bpm) are skipped, so they no longer inflate a slot's average.
+  - When the newest minutes are not in history yet, the last slot uses the current reading (at most 15 minutes old), as before.
+
 ## 1.0.25
 
 - Three new shake transitions: **MAGI Vote** (the three MAGI approve one by one, then split apart), **Entry Plug** (LCL flood and the plug's rainbow interior) and **Umbilical** (cable eject, internal-power countdown, CRT power-on). Each plays in reverse on the way back, like the others.
