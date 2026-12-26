@@ -23,7 +23,7 @@ var HERMES_STATE = {idle: 1, working: 2, waiting: 3};
 /* TdHermesStatus in src/c/td_logic.h */
 var HERMES_STATUS = {OK: 0, NO_PLUGIN: 1, PERMISSION: 2, SIGN_IN: 3, ERROR: 4};
 /* byte limits, NUL excluded, matching the watch buffers in td_logic.h */
-var HERMES_REPLY_BYTES = 100, HERMES_CMD_BYTES = 70, HERMES_CHAT_BYTES = 26;
+var HERMES_REPLY_BYTES = 300, HERMES_CMD_BYTES = 70, HERMES_CHAT_BYTES = 26;
 
 var SETTINGS = {
   CLOCK_FORMAT: {max: 2, def: 0},

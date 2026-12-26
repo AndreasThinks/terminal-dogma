@@ -159,7 +159,7 @@ int64_t td_sun_next(int64_t sunrise, int64_t sunset, int64_t now, bool *is_sunse
  * Nothing here is used unless TD_SET_HERMES is on. */
 #define TD_HERMES_STALE_S (10 * 60)       /* the plugin refreshes every 1-2 min; older reads hide */
 #define TD_HERMES_APPROVAL_TTL_S (5 * 60) /* Hermes' default approval timeout */
-#define TD_HERMES_REPLY_LEN 104           /* bytes, NUL included (the plugin sends <= 100 chars) */
+#define TD_HERMES_REPLY_LEN 304           /* bytes, NUL included: about what the shake screen can show */
 #define TD_HERMES_CMD_LEN 72
 #define TD_HERMES_CHAT_LEN 28
 

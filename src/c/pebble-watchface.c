@@ -1207,7 +1207,7 @@ static void draw_hermes_screen(GContext *ctx, int parts) {
   graphics_context_set_stroke_color(ctx, accent_color());
   graphics_draw_line(ctx, GPoint(0, 70), GPoint(199, 70));
   draw_tiny_text(ctx, "LATEST REPLY", 6, 76, 1, accent_color());
-  draw_text_box(ctx, s_hermes.reply[0] ? s_hermes.reply : "--", GRect(6, 84, 190, approval ? 54 : 110),
+  draw_text_box(ctx, s_hermes.reply[0] ? s_hermes.reply : "--", GRect(6, 84, 190, approval ? 54 : 142),
                 s_font_chip_small, s_hermes.reply[0] ? GColorWhite : color_grey(), GTextAlignmentLeft);
   if (!approval) return;
 
@@ -2555,7 +2555,7 @@ static void init(void) {
   app_message_register_inbox_received(inbox_received_callback);
   app_message_register_outbox_sent(outbox_sent_callback);
   app_message_register_outbox_failed(outbox_failed_callback);
-  app_message_open(512, 128); /* largest inbox today: weather + 12 h forecast + sun times, ~200 B */
+  app_message_open(1024, 128); /* largest inbox today: a Hermes summary with a 300-byte reply, ~520 B */
 
   tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
   battery_state_service_subscribe(battery_handler);

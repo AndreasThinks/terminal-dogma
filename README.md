@@ -161,7 +161,7 @@ Turn on **Hermes agent** in settings. The phone then reads the plugin's `hermes/
 - **Corner tag:** an inverted yellow `WAITING` plate while Hermes waits on you (an approval or a question), an amber `2 UNREAD` plate for unread replies, or cyan `MAGI ...` while it works. Link loss and the MAGI check still take precedence.
 - **Time line:** while a reply is unread, `HERMES // ` and the start of the reply replace `LOCAL TIME // ...` (the second zone included) until you read it in Hermes. Reading it on the watch does not mark it read.
 - **Approval plate:** a pending approval replaces the NERV logo with the command, its chat and when it expires (Hermes gives up after 5 minutes). Answer it in Pebble's Dashboard or Index: a watchface gets no button presses, so the face only shows it.
-- **Hermes status** shake screen: the MAGI triad for state, unread replies and approvals, the latest reply (up to 100 characters), and the oldest pending approval. Without data it says why: plugin missing, permission not yet given, sign-in needed, or no recent read.
+- **Hermes status** shake screen: the MAGI triad for state, unread replies and approvals, the latest reply (as much as fits, up to 300 bytes), and the oldest pending approval. Without data it says why: plugin missing, permission not yet given, sign-in needed, or no recent read.
 
 Limits: plugins cannot push, so everything is as fresh as the plugin's last refresh (every 1-2 minutes); a read older than 10 minutes is hidden. The summary is kept in RAM only and arrives again whenever the face starts. The face declares the plugin's `ReadHermes` permission as optional, so it is asked for only when the setting is first used, and it never asks for `AnswerApprovals` or `InvokeAction`.
 
