@@ -107,13 +107,17 @@ The transitions combine two ideas: a NERV system boot and a MAGI consensus check
 
 ## Hermes (optional)
 
-For people who run the [Hermes agent](https://hermes-agent.nousresearch.com/) with the **Hermes for Index** Pebble plugin ([hermes-wristbound](https://github.com/AndreasThinks/hermes-wristbound/tree/main/pebble-plugin)). Everyone else can ignore it: it is **Off** by default, and while it is off the face subscribes to nothing, sends nothing and draws exactly as before.
+The watchface works on its own. To see your own agent on it, you need the Pebble phone app with plugin support and a Hermes dashboard reachable from your phone over HTTPS. You don't need the Wristbound Android companion.
 
-Turn on **Hermes agent** in settings. The phone then reads the plugin's `hermes/watch` and `hermes/approvals` sources and sends the watch a short summary:
+1. Enable the plugins preview and install [Hermes for Index](https://apps.repebble.com/77caeb14dc3f4d3c8367ab82). Follow the [plugin setup](https://github.com/AndreasThinks/hermes-wristbound/tree/main/pebble-plugin) to sign in with the dashboard session token, not a password.
+2. In Terminal Dogma settings, switch **Hermes agent** on and grant `ReadHermes`. Leave it off if you don't want reply text or commands visible on your wrist.
+3. Choose **Shake to show → Hermes status** to open the dashboard with a shake. [See the preview](https://andreasthinks.github.io/terminal-dogma/#hermes).
+
+For alerts and conversations, see [Hermes Wristbound](https://andreasthinks.github.io/hermes-wristbound/#setup). The watchface itself is read-only. The phone then reads the plugin's `hermes/watch` and `hermes/approvals` sources and sends the watch a short summary:
 
 - **Corner tag:** an inverted yellow `WAITING` plate while Hermes waits on you (an approval or a question), an amber `2 UNREAD` plate for unread replies, or cyan `MAGI ...` while it works. Link loss and the MAGI check still take precedence.
 - **Time line:** while a reply is unread, `HERMES // ` and the start of the reply replace `LOCAL TIME // ...` (the second zone included) until you read it in Hermes. Reading it on the watch does not mark it read.
 - **Approval plate:** a pending approval replaces the NERV logo with the command, its chat and when it expires (Hermes gives up after 5 minutes). Answer it in Pebble's Dashboard or Index: a watchface gets no button presses, so the face only shows it.
-- **Hermes status** shake screen: the MAGI triad for state, unread replies and approvals, the latest reply (up to 100 characters), and the oldest pending approval. Without data it says why: plugin missing, permission not yet given, sign-in needed, or no recent read.
+- **Hermes status** shake screen: the MAGI triad for state, unread replies and approvals, a preview of the latest reply (up to 100 bytes, even when the plugin supplies more), and the oldest pending approval. Without data it says why: plugin missing, permission not yet given, sign-in needed, or no recent read.
 
 Limits: plugins cannot push, so everything is as fresh as the plugin's last refresh (every 1-2 minutes); a read older than 10 minutes is hidden. The summary is kept in RAM only and arrives again whenever the face starts. The face declares the plugin's `ReadHermes` permission as optional, so it is asked for only when the setting is first used, and it never asks for `AnswerApprovals` or `InvokeAction`.

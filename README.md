@@ -18,6 +18,10 @@ Heading out? Change **Shake to show** to the six-hour forecast to see when rain 
 
 In watchface settings, set **Look detection** to **Backlight** to request light on a gentle wrist raise. **MAGI** adds a brief sweep across the SYNC bar. Look detection is off by default and may shorten battery life when enabled.
 
+## Hermes on the watchface
+
+[Preview Hermes](https://andreasthinks.github.io/terminal-dogma/#hermes) working, replying and asking for approval. Install [Hermes for Index](https://apps.repebble.com/77caeb14dc3f4d3c8367ab82) for a read-only display. For conversations, alerts and actions, see [Hermes Wristbound](https://andreasthinks.github.io/hermes-wristbound/#setup).
+
 ## Make it yours
 
 Change the accent colour, add a second city or turn animations off. The [settings guide](docs/GUIDE.md) covers the status indicators, weather and Health permissions, and [optional Hermes setup](docs/GUIDE.md#hermes-optional). You don't need a plugin to use the watchface.
