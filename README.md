@@ -56,6 +56,14 @@ The face is built as a dense MAGI-style HUD: large readable time, NERV logo bloc
 - Shake to show: shake your wrist to open the heart-rate graph by default, or choose the hourly forecast, today's steps or Hermes in settings. The default transition is Sync Graph. Details are below.
 - Optional **Hermes agent** status (off by default). Details are below.
 
+## Look detection (experimental, Time 2)
+
+Off by default. Backlight requests the system light on a calm wrist raise. MAGI adds a short SYNC sweep and header pulse unless Animations is Off. The light still follows system settings. Shake to show remains separate. Leave the arm down briefly between looks; requests have an eight-second cooldown while the face runs.
+
+Off unsubscribes from continuous motion data. Otherwise the detector uses 10 Hz accelerometer data locally, usually batched in fours. It pauses at or below 20% battery, in Quick View, in Quiet Time and during Health-reported sleep. Sleep and Quiet Time are checked at activation and on the minute tick; sampling can take a minute to resume. No detection during boot, recovery animation or a shake screen. Battery impact and false triggers need testing on the wrist.
+
+Detector adapted from John Metsn's [Look to Light](https://github.com/JohnMetsn/look-to-light/tree/834b1167647ad25c281f2db4e2c6de07b5a75896) with reset and saturated rest counter. See [MIT notice](src/c/look.LICENSE).
+
 ## Shake to show
 
 The default is **Heart rate, last 3 hours** with the **Sync Graph** transition. In settings, choose **Off**, **Weather, next 6 hours**, **Heart rate, last 3 hours**, **Steps, today**, or **Hermes status**. **Shake transition** picks **Sync Graph**, **Emergency Hex**, **MAGI Vote**, **Entry Plug** or **Umbilical**, or **Shuffle** for a different one each time (never the same twice in a row). Upgrading from 1.0.19 moves its old Off default to Heart rate; an explicit Weather choice remains unchanged.

@@ -430,6 +430,13 @@ test('forecast stops at missing or out-of-order hours and never invents data', f
      {TEMPERATURE: 18, WEATHER_TIME: m.WEATHER_TIME, FORECAST_START: undefined}, 'temperature only');
 });
 
+test('look is opt-in, bounded and configurable', function() {
+  eq(phoneLib.sanitizeSettings({LOOK_MODE: 2}), {LOOK_MODE: 2}, 'MAGI retained');
+  eq(phoneLib.sanitizeSettings({LOOK_MODE: 3}), {LOOK_MODE: 0}, 'invalid off');
+  var html = phoneLib.buildConfigHtml({});
+  check(html.indexOf('id="LOOK_MODE"') > 0 && html.indexOf('Backlight') > 0, 'look selector');
+});
+
 test('shake settings are stored, clamped and on the config page', function() {
   eq(phoneLib.sanitizeSettings({SHAKE_SCREEN: 2, SHAKE_FX: 1}), {SHAKE_SCREEN: 2, SHAKE_FX: 1}, 'kept');
   eq(phoneLib.sanitizeSettings({SHAKE_SCREEN: 5, SHAKE_FX: 7}), {SHAKE_SCREEN: 2, SHAKE_FX: 0}, 'out of range');

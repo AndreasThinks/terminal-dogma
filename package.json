@@ -1,7 +1,7 @@
 {
   "name": "terminal-dogma",
   "author": "Andreas Varotsis",
-  "version": "1.0.26",
+  "version": "1.0.27",
   "description": "Evangelion/NERV-inspired Pebble Time 2 watchface: MAGI-style HUD with honest health, battery, phone-link and weather states (Pebble weather plugin source with Open-Meteo fallback), configurable modules, accent colour, Celsius/Fahrenheit weather, a configurable SYNC rail, optional MAGI/system-boot transitions (Off/Subtle/Full), and a shake-to-show heart-rate graph with reversible timed transitions by default, with an optional forecast.",
   "keywords": ["pebble-app", "watchface", "nerv"],
   "repository": {
@@ -19,7 +19,7 @@
     "usesPermissions": [
       {
         "name": "Health",
-        "reason": "To show your steps and heart rate",
+        "reason": "To show your steps and heart rate and suppress optional look detection during sleep",
         "required": true
       },
       {
@@ -78,7 +78,8 @@
       "HERMES_APPROVALS",
       "HERMES_CMD",
       "HERMES_CHAT",
-      "HERMES_ASKED"
+      "HERMES_ASKED",
+      "LOOK_MODE"
     ],
     "resources": {
       "media": [

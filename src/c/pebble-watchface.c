@@ -1,6 +1,7 @@
 #include <pebble.h>
 
 #include "td_logic.h"
+#include "td_look.h"
 
 #define BOTTOM_Y 195
 #define STEPS_GOAL 10000
@@ -16,7 +17,7 @@
 #define PERSIST_SUNSET 1019
 #define PERSIST_LINK_LOST 1020 /* start of the outage whose disconnect alert was decided; cleared on reconnect */
 static const uint32_t s_setting_keys[TD_SETTING_COUNT] = {1001, 1003, 1004, 1005, 1006, 1007, 1008, 1009,
-                                                          1015, 1016, 1021};
+                                                          1015, 1016, 1021, 1022};
 
 extern uint32_t MESSAGE_KEY_CLOCK_FORMAT;
 extern uint32_t MESSAGE_KEY_BOTTOM_LAYOUT;
@@ -34,6 +35,7 @@ extern uint32_t MESSAGE_KEY_FORECAST_RAIN;
 extern uint32_t MESSAGE_KEY_FORECAST_CODES;
 extern uint32_t MESSAGE_KEY_SHAKE_SCREEN;
 extern uint32_t MESSAGE_KEY_SHAKE_FX;
+extern uint32_t MESSAGE_KEY_LOOK_MODE;
 extern uint32_t MESSAGE_KEY_LINK_VIBE;
 extern uint32_t MESSAGE_KEY_TZ2;
 extern uint32_t MESSAGE_KEY_TZ2_OFFSET;
@@ -56,7 +58,7 @@ extern uint32_t MESSAGE_KEY_HERMES_ASKED;
   MESSAGE_KEY_CLOCK_FORMAT, MESSAGE_KEY_BOTTOM_LAYOUT, MESSAGE_KEY_ACCENT_COLOR, \
   MESSAGE_KEY_TEMP_UNIT, MESSAGE_KEY_SYNC_SOURCE, MESSAGE_KEY_ANIMATION, \
   MESSAGE_KEY_SHAKE_SCREEN, MESSAGE_KEY_SHAKE_FX, MESSAGE_KEY_LINK_VIBE, MESSAGE_KEY_TZ2, \
-  MESSAGE_KEY_HERMES, \
+  MESSAGE_KEY_HERMES, MESSAGE_KEY_LOOK_MODE, \
 }
 
 static Window *s_main_window;
@@ -115,6 +117,8 @@ static AppTimer *s_peek_timer;      /* transition frames */
 static AppTimer *s_peek_hold_timer; /* return to the face */
 static int64_t s_peek_last_ms;
 static bool s_tap_subscribed;
+static int s_pad = -1;
+static bool look_pulse(void) { return s_pad >= 6 && s_pad <= 10; }
 /* Snapshot taken when the shake screen opens; drawing never queries Health. */
 static int16_t s_hr_hist[TD_HR_BUCKETS];
 static TdHrStats s_hr_stats;
@@ -515,13 +519,15 @@ static void draw_sync_ratio(GContext *ctx, int y) {
       fill_polygon_at(ctx, GPoint(0, 0), caret, 3, color_yellow());
       graphics_context_set_stroke_color(ctx, color_yellow());
     }
+    bool glint = !mark && s_pad >= 0 && (i == s_pad || i + 1 == s_pad);
+    if (glint) graphics_context_set_stroke_color(ctx, GColorWhite);
     graphics_draw_line(ctx, top_left, top_right);
     graphics_draw_line(ctx, top_right, bottom_right);
     graphics_draw_line(ctx, bottom_right, bottom_left);
     graphics_draw_line(ctx, bottom_left, top_left);
     if (mark) graphics_context_set_stroke_color(ctx, accent);
 
-    if (lit) {
+    if (lit || glint) {
       for (int row = 1; row < block_h; row++) {
         int offset = ((block_h - row) * slant + block_h / 2) / block_h;
         graphics_draw_line(ctx,
@@ -529,6 +535,7 @@ static void draw_sync_ratio(GContext *ctx, int y) {
                            GPoint(bx + block_w - 1 + offset, bar_y + row));
       }
     }
+    if (glint) graphics_context_set_stroke_color(ctx, accent);
   }
 }
 
@@ -735,7 +742,7 @@ static void draw_status_tag(GContext *ctx) {
                   GRect(4, 1, 80, 12), s_font_chip_small, color_yellow(), GTextAlignmentLeft);
   } else if (!draw_hermes_tag(ctx)) {
     draw_text_box(ctx, typed("MAGI", buf, sizeof(buf), B_TAG_MAGI_MS, B_TAG_STEP),
-                  GRect(4, 1, 80, 12), s_font_chip_small, accent_color(), GTextAlignmentLeft);
+                  GRect(4, 1, 80, 12), s_font_chip_small, look_pulse() ? GColorWhite : accent_color(), GTextAlignmentLeft);
   }
 }
 
@@ -754,7 +761,8 @@ static void draw_power_tag(GContext *ctx) {
     draw_text_box(ctx, text, GRect(box.origin.x, box.origin.y, box.size.w - 1, box.size.h),
                   s_font_chip_small, GColorBlack, GTextAlignmentRight);
   } else {
-    draw_text_box(ctx, text, box, s_font_chip_small, battery_color(st), GTextAlignmentRight);
+    GColor ink = look_pulse() && st == TD_BATT_NORMAL ? GColorWhite : battery_color(st);
+    draw_text_box(ctx, text, box, s_font_chip_small, ink, GTextAlignmentRight);
   }
 }
 
@@ -796,6 +804,7 @@ static void draw_face(GContext *ctx, GRect bounds) {
 
   /* stroke colour inherited from draw_l_series (accent), width 2 as in 1.0.16 */
   int rule_w = (192 * ramp(0, B_RULE_END)) / 256;
+  if (look_pulse()) graphics_context_set_stroke_color(ctx, GColorWhite);
   if (rule_w > 0) graphics_draw_line(ctx, GPoint(4, 118), GPoint(4 + rule_w, 118));
 
   /* Time digits are drawn on every frame, including the first frame of a sequence. */
@@ -2020,6 +2029,79 @@ static void anim_check_abort(const char *why) {
   if (td_anim_should_abort(&s_anim, &env)) anim_cancel(why);
 }
 
+/* Look to Light: keep the data stream independent of the optional shake service. */
+static bool s_sampling, s_fast;
+static int64_t s_last_look;
+static AppTimer *s_sweep_timer;
+
+static bool look_permitted(void) {
+  if (!s_canvas_layer || !s_settings.v[TD_SET_LOOK]) return false;
+  bool asleep = false;
+#ifdef PBL_HEALTH
+  asleep = health_service_peek_current_activities() & (HealthActivitySleep | HealthActivityRestfulSleep);
+#endif
+  return td_look_allowed(s_settings.v[TD_SET_LOOK], quiet_time_is_active(), asleep,
+                         s_battery_pct <= TD_BATT_LOW_PCT, s_is_obstructed);
+}
+
+static void sweep_stop(void) {
+  if (s_sweep_timer) app_timer_cancel(s_sweep_timer);
+  s_sweep_timer = NULL;
+  if (s_pad >= 0) {
+    s_pad = -1;
+    mark_dirty();
+  }
+}
+
+static void sweep_frame(void *unused) {
+  s_sweep_timer = NULL;
+  int pad = td_sweep(now_ms() - s_last_look);
+  if (pad < 0 || !look_permitted() || td_peek_open(&s_peek) || s_anim.kind != TD_ANIM_NONE) {
+    sweep_stop();
+    return;
+  }
+  s_sweep_timer = app_timer_register(45, sweep_frame, NULL);
+  s_pad = s_sweep_timer ? pad : -1;
+  mark_dirty();
+}
+
+static void look_samples(AccelData *data, uint32_t count) {
+  if (!s_sampling) return;
+  bool start = false;
+  for (uint32_t i = 0; i < count; ++i) {
+    start |= td_feed(data[i].x, data[i].y, data[i].z, data[i].did_vibrate);
+  }
+  if (s_fast != look_near && accel_service_set_samples_per_update(look_near ? 1 : LOOK_BATCH) == 0)
+    s_fast = look_near;
+  if (!start || !look_permitted() || td_peek_open(&s_peek) || s_anim.kind != TD_ANIM_NONE) return;
+  int64_t now = now_ms();
+  if (!td_look_due(now, s_last_look)) return;
+  s_last_look = now;
+  light_enable_interaction();
+  APP_LOG(APP_LOG_LEVEL_INFO, "TD look request mode=%d;", s_settings.v[TD_SET_LOOK]);
+  if (s_settings.v[TD_SET_LOOK] == TD_LOOK_MAGI && s_settings.v[TD_SET_MOTION] != TD_MOTION_OFF)
+    sweep_frame(NULL);
+}
+
+static void look_stop(void) {
+  sweep_stop();
+  if (!s_sampling) return;
+  s_sampling = false;
+  accel_data_service_unsubscribe();
+  APP_LOG(APP_LOG_LEVEL_INFO, "TD look stopped;");
+}
+
+static void look_sync(void) {
+  if (!look_permitted()) { look_stop(); return; }
+  if (s_sampling) return;
+  look_reset();
+  s_fast = false;
+  accel_data_service_subscribe(LOOK_BATCH, look_samples);
+  s_sampling = true;
+  if (accel_service_set_sampling_rate(ACCEL_SAMPLING_10HZ) != 0) { look_stop(); return; }
+  APP_LOG(APP_LOG_LEVEL_INFO, "TD look sampling;");
+}
+
 static void anim_trigger(TdTrigger trig) {
   if (!s_canvas_layer) return;
   if (td_peek_open(&s_peek)) {
@@ -2033,6 +2115,7 @@ static void anim_trigger(TdTrigger trig) {
           (int)s_anim.kind);
   if (persist_full) persist_write_int(PERSIST_LAST_FULL, (int32_t)s_anim.last_full_s);
   if (d != TD_DECIDE_START) return;
+  sweep_stop();
   s_anim_last_ms = now_ms();
   s_anim_timer = app_timer_register(TD_FRAME_MS, anim_step_callback, NULL);
   mark_dirty();
@@ -2191,6 +2274,7 @@ static void tap_handler(AccelAxisType axis, int32_t direction) {
   switch (ev) {
     case TD_PEEK_OPEN_FX:
     case TD_PEEK_OPEN_CUT:
+      sweep_stop();
       anim_cancel("peek");
       peek_prepare();
       if (ev == TD_PEEK_OPEN_FX) {
@@ -2306,6 +2390,8 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
     if (changed & (1u << i)) persist_write_int(s_setting_keys[i], next.v[i]);
   }
   s_settings = next;
+  if (changed & ((1u << TD_SET_LOOK) | (1u << TD_SET_MOTION))) sweep_stop();
+  look_sync();
   if (changed & (1u << TD_SET_MOTION)) anim_cancel("setting");
   if (changed & ((1u << TD_SET_MOTION) | (1u << TD_SET_SHAKE) | (1u << TD_SET_SHAKE_FX))) peek_close("setting");
   peek_sync_subscription();
@@ -2373,6 +2459,7 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
 
 static void battery_handler(BatteryChargeState state) {
   update_battery(state);
+  look_sync();
   anim_check_abort("battery");
   /* Same rule as the face animations: no transition frames at critical battery. */
   if (battery_state() == TD_BATT_CRITICAL) {
@@ -2447,6 +2534,7 @@ static void app_connection_handler(bool connected) {
 
 static void set_obstructed(bool obstructed) {
   s_is_obstructed = obstructed;
+  look_sync();
   anim_check_abort("obstructed");
   /* The shake screens use the full height; Quick View would cover their lower rows. */
   if (obstructed) peek_close("obstructed");
@@ -2473,6 +2561,7 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   update_activity();
   update_quiet_time();
   maybe_request_weather();
+  look_sync();
   mark_dirty();
 }
 
@@ -2508,9 +2597,11 @@ static void main_window_load(Window *window) {
   unobstructed_area_service_subscribe(handlers, NULL);
 
   anim_trigger(TD_TRIG_LAUNCH);
+  look_sync();
 }
 
 static void main_window_unload(Window *window) {
+  look_stop();
   anim_cancel("unload");
   peek_close("unload");
   unobstructed_area_service_unsubscribe();
@@ -2555,7 +2646,8 @@ static void init(void) {
   app_message_register_inbox_received(inbox_received_callback);
   app_message_register_outbox_sent(outbox_sent_callback);
   app_message_register_outbox_failed(outbox_failed_callback);
-  app_message_open(512, 128); /* largest inbox today: weather + 12 h forecast + sun times, ~200 B */
+  /* One count byte plus 7 bytes of tuple overhead and 4 bytes per int32 setting. */
+  app_message_open(512, 1 + TD_SETTING_COUNT * 11); /* largest inbox today: weather + 12 h forecast + sun times, ~200 B */
 
   tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
   battery_state_service_subscribe(battery_handler);
@@ -2568,6 +2660,7 @@ static void init(void) {
 }
 
 static void deinit(void) {
+  look_stop();
   link_alert_cancel();
   if (s_tap_subscribed) accel_tap_service_unsubscribe();
   connection_service_unsubscribe();

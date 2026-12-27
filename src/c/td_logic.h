@@ -21,15 +21,17 @@ enum { TD_HERMES_OFF, TD_HERMES_ON };
 
 typedef enum {
   TD_SET_CLOCK, TD_SET_LAYOUT, TD_SET_ACCENT, TD_SET_TEMP_UNIT, TD_SET_SYNC, TD_SET_MOTION,
-  TD_SET_SHAKE, TD_SET_SHAKE_FX, TD_SET_LINK_VIBE, TD_SET_TZ2, TD_SET_HERMES,
+  TD_SET_SHAKE, TD_SET_SHAKE_FX, TD_SET_LINK_VIBE, TD_SET_TZ2, TD_SET_HERMES, TD_SET_LOOK,
   TD_SETTING_COUNT
 } TdSettingId;
 
 /* Schema 1: releases up to 1.0.16 (first five settings). Schema 2: adds TD_SET_MOTION.
  * Schema 3: adds TD_SET_SHAKE and TD_SET_SHAKE_FX. Schema 4: defaults shake to heart rate.
  * Schema 5: adds TD_SET_LINK_VIBE and TD_SET_TZ2, both off by default (nothing to migrate).
- * Schema 6: adds TD_SET_HERMES, off by default (nothing to migrate). */
-#define TD_SETTINGS_SCHEMA 6
+ * Schema 6: adds TD_SET_HERMES, off by default (nothing to migrate).
+ * Schema 7: adds optional look detection. */
+#define TD_SETTINGS_SCHEMA 7
+enum { TD_LOOK_OFF, TD_LOOK_LIGHT, TD_LOOK_MAGI };
 
 typedef struct { int v[TD_SETTING_COUNT]; } TdSettings;
 

@@ -36,6 +36,7 @@ var SETTINGS = {
   SHAKE_FX: {max: 5, def: 0}, /* 0 Sync Graph, 1 Emergency Hex, 2 MAGI Vote, 3 Entry Plug, 4 Umbilical, 5 Shuffle */
   LINK_VIBE: {max: 1, def: 0}, /* buzz when the phone disconnects */
   TZ2: {max: 17, def: 0}, /* second time zone: index into TZ2_CITIES, 0 off */
+  LOOK_MODE: {max: 2, def: 0},
   HERMES: {max: 1, def: 0} /* Hermes status via the Hermes for Index plugin: 0 off, 1 on */
 };
 /* Second time zone choices. Same order and codes as s_tz2_labels in src/c/td_logic.c.
@@ -818,6 +819,8 @@ function buildConfigHtml(settings) {
     select('ACCENT_COLOR', 'HUD accent', settings, ['NERV red', 'Amber', 'Green', 'Cyan']) +
     select('TEMP_UNIT', 'Temperature unit', settings, ['Celsius', 'Fahrenheit']) +
     select('SYNC_SOURCE', 'SYNC rail source', settings, ['Data freshness', 'Steps progress', 'Battery level', 'Aesthetic diagnostic', 'Steps vs typical day']) +
+    select('LOOK_MODE', 'Look detection (experimental)', settings, ['Off', 'Backlight', 'MAGI (backlight + sweep)']) +
+    '<p>Raise your wrist to request light. Uses continuous motion sensing and may shorten battery life. Animations Off disables the sweep.</p>' +
     select('ANIMATION', 'Animations', settings, ['Off', 'Subtle (MAGI check only)', 'Full (system boot + MAGI check)']) +
     select('SHAKE_SCREEN', 'Shake to show', settings, ['Off', 'Weather, next 6 hours', 'Heart rate, last 3 hours', 'Steps, today', 'Hermes status']) +
     select('SHAKE_FX', 'Shake transition', settings, ['Sync Graph', 'Emergency Hex', 'MAGI Vote', 'Entry Plug', 'Umbilical', 'Shuffle (a different one each time)']) +

@@ -9,4 +9,6 @@ trap 'rm -rf "$OUT"' EXIT
 ${CC:-cc} -std=c99 -Wall -Wextra -Werror -o "$OUT/test_logic" \
   "$ROOT/tests/c/test_logic.c" "$ROOT/src/c/td_logic.c"
 "$OUT/test_logic"
+${CC:-cc} -std=c99 -Wall -Wextra -Werror -o "$OUT/test_look" "$ROOT/tests/c/test_look.c" "$ROOT/src/c/td_logic.c"
+"$OUT/test_look"
 node "$ROOT/tests/js/test_phone.js"
